@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from call_control.agi_protocol import AgiConnection
-from call_control.dialstring import ring_all, sip_user, trunk
+from call_control.dialstring import UnsafeDialTarget, ring_all, sip_user, trunk
 from call_control.transit_handler import TransitCallHandler
 
 logger = logging.getLogger(__name__)
@@ -386,6 +386,18 @@ class InboundCallHandler:
         return True
 
     async def _build_forward_dial(self, session, destination, sip, force_trunk=False):
+        """Dial string for a forward destination, or None if there is none.
+
+        A destination that cannot be dialled safely (call_forward_destination is
+        free text) only disables the forward -- it must not reject the call itself.
+        """
+        try:
+            return await self._forward_dial_target(session, destination, sip, force_trunk)
+        except UnsafeDialTarget as e:
+            logger.warning(f"Forward to {destination!r} disabled: {e}")
+            return None
+
+    async def _forward_dial_target(self, session, destination, sip, force_trunk=False):
         """Build dial string for forward destination — SIP or trunk.
         force_trunk=True skips SIP check (used for 'route' dest type)."""
         if not destination:
