@@ -16,6 +16,8 @@ the switch changes.
 import logging
 from typing import Optional
 
+from call_control.rtp_qos import summary_from_freeswitch
+
 logger = logging.getLogger(__name__)
 
 # FreeSWITCH originate/bridge result → Asterisk DIALSTATUS. Anything not listed
@@ -111,9 +113,9 @@ def _hangup_cause(v: dict) -> Optional[str]:
 
 
 def _rtp_summary(v: dict) -> Optional[str]:
-    # Per-leg RTP stats in the CHANNEL(rtcp,all,audio) summary format; built
-    # from FreeSWITCH variables in Task 4. Until then, absent (→ NULL columns).
-    return None
+    # Each leg's own hangup event carries its own stats, so RTP_CUST_ALL (A leg)
+    # and RTP_TRUNK_ALL (trunk leg event) resolve the same way.
+    return summary_from_freeswitch(v) or None
 
 
 _TABLE = {

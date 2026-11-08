@@ -31,10 +31,11 @@
   <recv response="407" auth="true" optional="true" next="auth"/>
   <recv response="401" auth="true"/>
   <label id="auth"/>
+  <!-- ACK for a non-2xx response reuses the INVITE's Via branch (RFC 3261 17.1.1.3). -->
   <send>
     <![CDATA[
       ACK sip:[service]@[remote_ip]:[remote_port] SIP/2.0
-      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      [last_Via:]
       From: <sip:[caller]@[remote_ip]>;tag=[call_number]
       To: <sip:[service]@[remote_ip]:[remote_port]>[peer_tag_param]
       Call-ID: [call_id]
