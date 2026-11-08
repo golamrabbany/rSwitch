@@ -30,7 +30,11 @@ NOT_FOUND = ('<document type="freeswitch/xml"><section name="result">'
 
 # Cache each user in FreeSWITCH for 5 minutes; Laravel flushes on change.
 _USER_CACHE_MS = "300000"
-_CODEC = "PCMU"  # SipProvisioningService::DEFAULT_CODEC (ulaw): one codec, no transcoding
+# sip_accounts.codec_allow (Asterisk names) -> FreeSWITCH codec names this build has.
+# RG's endpoints all ran ps_endpoints.allow = ulaw,alaw,g729, the same list as
+# codec_allow; codecs the build lacks (opus) are dropped, as Asterisk never offered them.
+_CODEC_NAMES = {"ulaw": "PCMU", "alaw": "PCMA", "g729": "G729"}
+_FALLBACK_CODEC = "PCMU"
 
 # Static fallback lists (docker/freeswitch/conf/autoload_configs/acl.conf.xml)
 # that must survive when this answer replaces the file.
@@ -38,7 +42,7 @@ _ESL_CLIENTS = ("127.0.0.0/8", "172.16.0.0/12")
 
 _USER_SQL = text("""
     SELECT s.id, s.username, s.password, s.auth_type, s.allowed_ips,
-           s.caller_id_name, s.caller_id_number
+           s.caller_id_name, s.caller_id_number, s.codec_allow
     FROM sip_accounts s
     JOIN users u ON u.id = s.user_id
     WHERE s.username = :username AND s.status = 'active' AND u.status = 'active'
@@ -47,7 +51,7 @@ _USER_SQL = text("""
 
 _IP_USERS_SQL = text("""
     SELECT s.id, s.username, s.password, s.auth_type, s.allowed_ips,
-           s.caller_id_name, s.caller_id_number
+           s.caller_id_name, s.caller_id_number, s.codec_allow
     FROM sip_accounts s
     JOIN users u ON u.id = s.user_id
     WHERE s.auth_type = 'ip' AND s.status = 'active' AND u.status = 'active'
@@ -86,6 +90,15 @@ def _variable(name: str, value: str) -> str:
     return f"<variable name={quoteattr(name)} value={quoteattr(value)}/>"
 
 
+def _codecs(codec_allow) -> str:
+    names = []
+    for c in str(codec_allow or "").split(","):
+        name = _CODEC_NAMES.get(c.strip().lower())
+        if name and name not in names:
+            names.append(name)
+    return ",".join(names) or _FALLBACK_CODEC
+
+
 def _servable(row: dict) -> bool:
     """Only entries that cannot pass digest auth without a real secret."""
     if row.get("auth_type") in ("password", "both"):
@@ -110,7 +123,7 @@ def _user_xml(row: dict) -> str:
         _variable("rswitch_sip_id", str(row["id"])),
         _variable("effective_caller_id_name", row.get("caller_id_name") or ""),
         _variable("effective_caller_id_number", row.get("caller_id_number") or ""),
-        _variable("absolute_codec_string", _CODEC),
+        _variable("absolute_codec_string", _codecs(row.get("codec_allow"))),
     ]
     return (f"<user id={quoteattr(row['username'])} cacheable=\"{_USER_CACHE_MS}\">"
             f"<params>{''.join(params)}</params>"

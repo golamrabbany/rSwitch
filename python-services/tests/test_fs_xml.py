@@ -12,7 +12,7 @@ from call_control.fs_xml import NOT_FOUND, handle_xml_request, render_acl, rende
 
 
 def account(**kw):
-    base = dict(id=5, username="1001", password="s3cret", auth_type="password",
+    base = dict(id=5, username="1001", password="s3cret", auth_type="password", codec_allow="ulaw,alaw,g729",
                 allowed_ips=None, caller_id_name="Desk", caller_id_number="8809610000001")
     base.update(kw)
     return base
@@ -39,7 +39,7 @@ def test_password_user_has_password_and_context():
     v = variables(doc)
     assert v["user_context"] == "from-internal"
     assert v["rswitch_sip_id"] == "5"
-    assert v["absolute_codec_string"] == "PCMU"
+    assert v["absolute_codec_string"] == "PCMU,PCMA,G729"
     assert v["effective_caller_id_number"] == "8809610000001"
     assert doc.getElementsByTagName("domain")[0].getAttribute("name") == "rswitch.local"
 
@@ -190,3 +190,26 @@ def test_ip_account_without_any_valid_ip_is_not_served():
     status, body = handle_xml_request({"section": "directory", "user": "1001"}, basic("right"),
                                       StubSession(account(auth_type="ip", allowed_ips="")), "right", "rswitch.local")
     assert body == NOT_FOUND
+
+
+
+# --- codecs: RG's 4,002 endpoints all ran ps_endpoints.allow = ulaw,alaw,g729,
+# matching sip_accounts.codec_allow. Serve that list, in order, as FreeSWITCH names.
+
+def codecs(row):
+    return variables(parse(render_user(account(**row), "d")))["absolute_codec_string"]
+
+
+def test_codec_allow_order_is_kept():
+    assert codecs({"codec_allow": "g729,ulaw"}) == "G729,PCMU"
+
+
+def test_codecs_this_build_lacks_are_dropped():
+    # opus is in 2 RG rows but Asterisk never offered it, and mod_opus is not built.
+    assert codecs({"codec_allow": "ulaw,alaw,g729,opus"}) == "PCMU,PCMA,G729"
+
+
+def test_empty_or_unknown_codec_allow_falls_back_to_pcmu():
+    assert codecs({"codec_allow": ""}) == "PCMU"
+    assert codecs({"codec_allow": None}) == "PCMU"
+    assert codecs({"codec_allow": "speex"}) == "PCMU"

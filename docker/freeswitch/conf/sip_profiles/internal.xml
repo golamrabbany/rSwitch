@@ -25,10 +25,10 @@
     <param name="accept-blind-reg" value="false"/>
     <param name="accept-blind-auth" value="false"/>
 
-    <!-- Same codec policy as the PJSIP endpoints: one codec, no transcoding. The
-         directory pins each account with absolute_codec_string. -->
-    <param name="inbound-codec-prefs" value="PCMU"/>
-    <param name="outbound-codec-prefs" value="PCMU"/>
+    <!-- Profile default only: the directory sets each account's codecs from
+         sip_accounts.codec_allow (absolute_codec_string), as ps_endpoints.allow did. -->
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,G729"/>
+    <param name="outbound-codec-prefs" value="PCMU,PCMA,G729"/>
     <param name="inbound-codec-negotiation" value="generous"/>
     <param name="disable-transcoding" value="false"/>
 
