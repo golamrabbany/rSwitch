@@ -1,0 +1,23 @@
+# rSwitch FreeSWITCH (installed by installer/lib/freeswitch.sh)
+[Unit]
+Description=FreeSWITCH (rSwitch)
+After=network-online.target mysql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=freeswitch
+Group=freeswitch
+# Read by conf/vars.xml via printenv: IPs, ports, ESL password, xml_curl secret/URL.
+EnvironmentFile=/etc/default/rswitch-freeswitch
+ExecStart=/usr/local/freeswitch/bin/freeswitch -nonat -nf -nc -conf /etc/freeswitch -log /var/log/freeswitch -db /var/lib/freeswitch/db -sounds /usr/share/freeswitch/sounds
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=100000
+LimitCORE=infinity
+# Real-time media: let FreeSWITCH raise its own scheduling priority.
+AmbientCapabilities=CAP_SYS_NICE CAP_NET_BIND_SERVICE
+IOSchedulingClass=realtime
+
+[Install]
+WantedBy=multi-user.target

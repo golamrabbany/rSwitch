@@ -28,6 +28,8 @@
          one account's password could register as another AOR and take its calls
          (verified live); Asterisk's PJSIP registrar refused that. -->
     <param name="inbound-reg-force-matching-username" value="true"/>
+    <!-- Log every failed SIP authentication so fail2ban (jail "freeswitch") can ban the source. -->
+    <param name="log-auth-failures" value="true"/>
 
     <!-- Profile default only: the directory sets each account's codecs from
          sip_accounts.codec_allow (absolute_codec_string), as ps_endpoints.allow did. -->

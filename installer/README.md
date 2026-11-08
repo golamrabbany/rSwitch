@@ -7,8 +7,12 @@ Automated installation scripts for rSwitch VoIP Billing & Routing Platform.
 ### Supported Operating Systems
 - Ubuntu 22.04 LTS
 - Ubuntu 24.04 LTS
-- Debian 11 (Bullseye)
 - Debian 12 (Bookworm)
+
+FreeSWITCH is built from source with the same pinned versions as
+`docker/freeswitch/Dockerfile`; the installer stops before changing anything on
+any other OS. Single server only: the split App/Engine installers are retired
+(see `install-engine.sh`).
 
 ### Minimum Hardware
 - **CPU:** 4 cores
@@ -29,7 +33,7 @@ Automated installation scripts for rSwitch VoIP Billing & Routing Platform.
 - Nginx
 - Node.js 20.x
 - Composer
-- Asterisk 20/21 (PJSIP + ODBC)
+- FreeSWITCH 1.10.12 (built from source, with mod_bcg729 + mod_audio_stream)
 - Python 3.12 + FastAPI + Celery (Billing Engine + Call Control + Live Monitoring)
 - Supervisor (process management)
 - Fail2Ban (SSH + SIP + Nginx protection)
@@ -61,7 +65,11 @@ The installer will ask for:
 - **Domain name:** Your FQDN (e.g., `voip.example.com`)
 - **Admin email:** Email for the admin account
 - **Admin password:** Leave empty to auto-generate
+- **IP for phones / SIP accounts:** the address phones register to (default: first IP)
+- **IP for carrier trunks:** the address carriers send to (default: same IP; carriers then use port 5080)
 - **Installation directory:** Default `/var/www/rswitch`
+
+The first install compiles FreeSWITCH (about 30-40 minutes on 8 cores); later runs reuse the build.
 
 ### 4. Post-Installation
 
@@ -71,8 +79,8 @@ After installation completes:
 # Obtain SSL certificate
 sudo certbot --nginx -d your-domain.com
 
-# Start Asterisk
-sudo systemctl start asterisk
+# Check FreeSWITCH (the installer starts it once the engine is up)
+sudo fs_cli -x 'sofia status'
 
 # Verify all services
 sudo ./troubleshoot.sh
@@ -88,7 +96,7 @@ sudo ./troubleshoot.sh
 | MySQL | 8.0 | Database server |
 | Redis | Latest | Cache and queue |
 | Nginx | Latest | Web server |
-| Asterisk | 21.4.0 | VoIP PBX |
+| FreeSWITCH | 1.10.12 | SIP switch (built from source) |
 | Supervisor | Latest | Process manager |
 | Certbot | Latest | SSL certificate |
 | Fail2Ban | Latest | Security |
@@ -103,17 +111,23 @@ sudo ./troubleshoot.sh
 ├── storage/               # Logs, cache, uploads
 │   └── logs/
 │       ├── laravel.log    # Application log
-│       ├── worker.log     # Queue worker log
-│       └── agi.log        # AGI server log
+│       └── worker.log     # Queue worker log
+├── python-services/       # Billing engine + call control (FreeSWITCH talks to it)
 └── .env                   # Configuration
 
-/etc/asterisk/             # Asterisk configuration
-├── pjsip.conf             # PJSIP settings
-├── pjsip_trunks.conf      # Trunk configurations (auto-generated)
-├── extensions.conf        # Dialplan
-├── extconfig.conf         # Realtime mapping
-├── manager.conf           # AMI configuration
-└── res_odbc.conf          # ODBC settings
+/etc/freeswitch/           # FreeSWITCH configuration (from docker/freeswitch/conf)
+├── vars.xml               # Reads /etc/default/rswitch-freeswitch
+├── sip_profiles/
+│   ├── internal.xml       # Phones (SIP accounts)
+│   ├── external.xml       # Carriers
+│   └── external/          # Trunk gateways, written by Laravel (trunk-*.xml)
+└── autoload_configs/      # Modules, event socket, xml_curl -> engine
+
+/etc/default/rswitch-freeswitch   # IPs, ports and secrets FreeSWITCH reads
+/usr/local/freeswitch/            # FreeSWITCH binaries and modules
+/var/spool/rswitch/recording/     # Call recordings
+/var/spool/rswitch/voicebroadcast/ # Voice broadcast files
+/var/log/freeswitch/freeswitch.log
 
 /etc/nginx/sites-available/rswitch   # Nginx config
 /etc/supervisor/conf.d/rswitch.conf  # Supervisor config
@@ -137,7 +151,7 @@ sudo ./update.sh
 ```
 
 ### uninstall.sh
-Removes rSwitch. Offers options to keep/remove database and Asterisk.
+Removes rSwitch. Offers options to keep/remove database and FreeSWITCH.
 
 ```bash
 sudo ./uninstall.sh
@@ -158,14 +172,14 @@ The `templates/` directory contains reference configurations:
 templates/
 ├── nginx.conf.template           # Nginx site configuration
 ├── supervisor.conf.template      # Supervisor processes
-├── fail2ban-asterisk.conf.template
-├── logrotate.conf.template
-└── asterisk/
-    ├── pjsip.conf.template       # PJSIP settings
-    ├── extensions.conf.template   # Dialplan
-    ├── manager.conf.template      # AMI settings
-    └── modules.conf.template      # Module loading
+├── freeswitch.service.template   # systemd unit
+├── fail2ban-freeswitch.conf.template  # SIP auth-failure jail
+└── logrotate.conf.template
 ```
+
+FreeSWITCH's own configuration is not templated here: it is copied from
+`docker/freeswitch/conf/`, the same files the Docker stack and the end-to-end
+tests run (`installer/lib/freeswitch.sh`).
 
 ## Firewall Ports
 
@@ -176,29 +190,31 @@ The installer configures UFW with these rules:
 | 22 | TCP | SSH |
 | 80 | TCP | HTTP |
 | 443 | TCP | HTTPS |
-| 5060 | UDP/TCP | SIP signaling |
-| 5061 | TCP | SIP TLS |
-| 10000-20000 | UDP | RTP media |
+| 5060 | UDP/TCP | SIP signaling (phones; carriers too when they have their own IP) |
+| 5080 | UDP/TCP | SIP signaling for carriers (single-IP servers) |
+| 10000-40000 | UDP | RTP media |
+| 8021, 8084 | TCP | Denied from outside: FreeSWITCH event socket and engine call sockets are localhost-only |
 
 ## Services Management
 
 ```bash
 # Check all services
-systemctl status php8.3-fpm nginx mysql redis-server asterisk supervisor
+systemctl status php8.3-fpm nginx mysql redis-server freeswitch supervisor
 
 # Restart services
 sudo systemctl restart php8.3-fpm
 sudo systemctl restart nginx
-sudo systemctl restart asterisk
+# FreeSWITCH: a restart drops every call. Reload instead where possible:
+sudo fs_cli -x reloadxml
 
 # Supervisor processes
 sudo supervisorctl status
 sudo supervisorctl restart rswitch-worker:*
-sudo supervisorctl restart rswitch-agi
+sudo supervisorctl restart rswitch-api   # engine: call control + billing
 
 # View logs
 tail -f /var/www/rswitch/storage/logs/laravel.log
-tail -f /var/log/asterisk/messages
+tail -f /var/log/freeswitch/freeswitch.log
 ```
 
 ## Troubleshooting
@@ -227,44 +243,38 @@ supervisorctl restart rswitch-worker:*
 tail -f /var/www/rswitch/storage/logs/worker.log
 ```
 
-### Asterisk Not Connecting
+### FreeSWITCH Not Running
 ```bash
-# Check Asterisk status
-asterisk -rx "core show uptime"
+systemctl status freeswitch
+journalctl -u freeswitch -n 50
 
-# Check ODBC connection
-asterisk -rx "odbc show"
+# Both Sofia profiles must be RUNNING (internal = phones, external = carriers)
+fs_cli -x "sofia status"
 
-# Test ODBC directly
-isql -v rswitch
-
-# Check PJSIP transports
-asterisk -rx "pjsip show transports"
+# fs_cli refused? Its password (/etc/fs_cli.conf) must match the ESL password
+grep ESL_PASSWORD /etc/default/rswitch-freeswitch
 ```
 
 ### SIP Registration Failed
 ```bash
-# Check endpoints
-asterisk -rx "pjsip show endpoints"
+# Registered phones (ask Sofia; the "show registrations" table can be stale)
+fs_cli -x "sofia xmlstatus profile internal reg"
 
-# Check authentication
-asterisk -rx "pjsip show auths"
+# Directory comes from the engine: is it up?
+curl -s http://127.0.0.1:8001/api/health
 
-# View SIP debug
-asterisk -rx "pjsip set logger on"
-tail -f /var/log/asterisk/messages
+# Watch auth failures (these also feed the fail2ban freeswitch jail)
+grep "SIP auth failure" /var/log/freeswitch/freeswitch.log | tail
 ```
 
-### AGI Not Working
+### Calls Not Routing
 ```bash
-# Check AGI server
-supervisorctl status rswitch-agi
+# Engine call-control socket FreeSWITCH connects to for every call
+ss -tlnp | grep 8084
+supervisorctl status rswitch-api
 
-# Test AGI port
-nc -zv 127.0.0.1 4573
-
-# Check logs
-tail -f /var/www/rswitch/storage/logs/agi.log
+# Carrier gateways written by Laravel
+fs_cli -x "sofia status gateway"
 ```
 
 ### Permission Issues
@@ -320,8 +330,7 @@ Add to crontab:
 4. **Configure Fail2Ban** thresholds based on your needs
 5. **Regularly update** the system and application
 6. **Monitor logs** for suspicious activity
-7. **Restrict AMI access** to localhost only
-8. **Use SIP TLS** for encrypted signaling
+7. **Keep ports 8021/8084 closed** to the outside (FreeSWITCH event socket, engine call sockets)
 
 ## Support
 
