@@ -15,6 +15,7 @@ browser keys its rows by it.
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Callable, Optional
 
@@ -159,6 +160,7 @@ class FsMonitor:
         while we were away disappear)."""
         await self.load_snapshot(await self._api("show channels as json"))
         self.load_registrations(await self._api("show registrations as json"))
+        self.load_gateways(await self._api("sofia xmlstatus gateway"))
 
     async def _periodic_snapshot(self) -> None:
         # Any UI desync (missed event, dropped WS frame) self-corrects within 10 s.
@@ -183,6 +185,8 @@ class FsMonitor:
                 await self._on_register(event)
             elif sub in ("sofia::unregister", "sofia::expire"):
                 await self._on_unregister(event)
+            elif sub == "sofia::gateway_state":
+                self._on_gateway_state(event)
 
     async def _on_create(self, e: dict) -> None:
         uid = e.get("Unique-ID", "")
@@ -340,6 +344,34 @@ class FsMonitor:
             conn.execute(text("UPDATE sip_accounts SET last_registered_at = NOW(), "
                               "last_registered_ip = :ip WHERE username = :username"),
                          {"ip": ip, "username": username})
+
+    # --- trunks -----------------------------------------------------------------------
+
+    def _on_gateway_state(self, e: dict) -> None:
+        # State is the REGISTER state (NOREG, FAIL_WAIT...); reachability is Ping-Status.
+        name = e.get("Gateway", "")
+        ping = e.get("Ping-Status", "").upper()
+        if not name or not ping:
+            return
+        new = "Unreachable" if ping == "DOWN" else "Avail"
+        if self._trunk_status.get(name) != new:
+            logger.info(f"Trunk {name}: {self._trunk_status.get(name, 'unknown')} -> {new}")
+        self._trunk_status[name] = new
+
+    def load_gateways(self, xmlstatus: str) -> None:
+        """Replace trunk status from `sofia xmlstatus gateway`. Parsed with a regex:
+        only <name> and <status> are needed. Unreadable input keeps the map."""
+        if "<gateways" not in xmlstatus:
+            logger.warning("monitor: unreadable gateway status; keeping previous state")
+            return
+        status = {}
+        for block in re.findall(r"<gateway>(.*?)</gateway>", xmlstatus, re.S):
+            name = re.search(r"<name>([^<]+)</name>", block)
+            st = re.search(r"<status>([^<]+)</status>", block)
+            if name:
+                status[name.group(1)] = ("Unreachable" if st and st.group(1).upper() == "DOWN"
+                                         else "Avail")
+        self._trunk_status = status
 
     # --- snapshot -------------------------------------------------------------------
 
