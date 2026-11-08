@@ -144,6 +144,11 @@ sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "
 sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
 sleep 2
 check 6 "phone registered" "1" "$(dc exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_A@")"
+# One account's password must not register another account's AOR (would steal its calls).
+sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_B" -au "$SIP_A" -ap "$SIP_A_PW" \
+  -p 5072 -m 1 -timeout 10s "$FS_IP:5060"
+check 6 "registering another account's AOR is refused" "0" \
+  "$(dc exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_B@")"
 PHONE_IP=$(ip_of e2e-phone)
 check 6 "last_registered_ip written" "$PHONE_IP" "$(sql "SELECT last_registered_ip FROM sip_accounts WHERE username='$SIP_A'")"
 contacts=$(dc exec -T laravel.test curl -s -X POST -H 'Content-Type: application/json' \

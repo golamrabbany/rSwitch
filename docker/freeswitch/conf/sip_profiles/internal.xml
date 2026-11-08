@@ -24,6 +24,10 @@
     <param name="force-register-db-domain" value="$${domain}"/>
     <param name="accept-blind-reg" value="false"/>
     <param name="accept-blind-auth" value="false"/>
+    <!-- A REGISTER must be for the account that authenticated it. Without this,
+         one account's password could register as another AOR and take its calls
+         (verified live); Asterisk's PJSIP registrar refused that. -->
+    <param name="inbound-reg-force-matching-username" value="true"/>
 
     <!-- Profile default only: the directory sets each account's codecs from
          sip_accounts.codec_allow (absolute_codec_string), as ps_endpoints.allow did. -->
