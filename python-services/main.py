@@ -29,6 +29,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+from shared.background import spawn
 from shared.config import get_settings
 from shared.redis_client import get_redis
 from shared.database import get_session
@@ -86,7 +87,7 @@ async def lifespan(app: FastAPI):
         logger.warning(f"AMI connection failed (will retry): {e}")
 
     # Start Redis subscriber for Laravel events
-    asyncio.create_task(_listen_laravel_events())
+    spawn(_listen_laravel_events(), name="laravel-events")
 
     # Call control: FreeSWITCH connects to the ESL server once per call
     # (replaces FastAGI on 4573), and trunk-leg RTP stats arrive as hangup
@@ -94,15 +95,15 @@ async def lifespan(app: FastAPI):
     from call_control.esl_server import start_esl_server
     from call_control.leg_events import run_leg_event_listener
     call_settings = get_settings()
-    asyncio.create_task(start_esl_server(call_settings.engine_esl_host, call_settings.engine_esl_port))
-    asyncio.create_task(run_leg_event_listener())
+    spawn(start_esl_server(call_settings.engine_esl_host, call_settings.engine_esl_port), name="esl-server")
+    spawn(run_leg_event_listener(), name="leg-event-listener")
 
     # Start the AudioSocket server for live-listen
     def _on_socket_close(as_uuid: str):
         session_id = _listen_manager.session_id_for_uuid(as_uuid)
         if session_id:
             try:
-                asyncio.create_task(_listen_manager.end_from_call(session_id))
+                spawn(_listen_manager.end_from_call(session_id), name=f"listen-end-{session_id}")
             except RuntimeError:
                 pass  # event loop already closing (process shutdown)
 

@@ -36,6 +36,12 @@ _USER_CACHE_MS = "300000"
 _CODEC_NAMES = {"ulaw": "PCMU", "alaw": "PCMA", "g729": "G729"}
 _FALLBACK_CODEC = "PCMU"
 
+# How FreeSWITCH reaches a registered user when the engine bridges to
+# user/<name>@<domain> (inbound DID, SIP-to-SIP, ring groups). Literal ${...}:
+# FreeSWITCH expands these per call.
+_DOMAIN_PARAMS = ('<params><param name="dial-string" value="{presence_id=${dialed_user}@${dialed_domain}}'
+                  '${sofia_contact(${dialed_user}@${dialed_domain})}"/></params>')
+
 # Static fallback lists (docker/freeswitch/conf/autoload_configs/acl.conf.xml)
 # that must survive when this answer replaces the file.
 _ESL_CLIENTS = ("127.0.0.0/8", "172.16.0.0/12")
@@ -132,7 +138,7 @@ def _user_xml(row: dict) -> str:
 
 def _directory(domain: str, users_xml: str) -> str:
     return ('<document type="freeswitch/xml"><section name="directory">'
-            f"<domain name={quoteattr(domain)}><groups><group name=\"default\"><users>"
+            f"<domain name={quoteattr(domain)}>{_DOMAIN_PARAMS}<groups><group name=\"default\"><users>"
             f"{users_xml}</users></group></groups></domain></section></document>")
 
 

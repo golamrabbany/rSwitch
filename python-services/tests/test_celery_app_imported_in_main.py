@@ -24,3 +24,10 @@ def test_main_imports_celery_app():
         "main.py must `import celery_app` so shared_task.delay() uses the "
         "configured redis broker instead of the RabbitMQ default"
     )
+
+
+def test_main_keeps_references_to_its_background_tasks():
+    # A bare asyncio.create_task() in main.py lets the task be garbage-collected.
+    import pathlib, re
+    src = (pathlib.Path(__file__).resolve().parents[1] / "main.py").read_text()
+    assert not re.search(r"^\s*asyncio\.create_task\(", src, re.M), "use shared.background.spawn()"

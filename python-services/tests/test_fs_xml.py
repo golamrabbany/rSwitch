@@ -213,3 +213,14 @@ def test_empty_or_unknown_codec_allow_falls_back_to_pcmu():
     assert codecs({"codec_allow": ""}) == "PCMU"
     assert codecs({"codec_allow": None}) == "PCMU"
     assert codecs({"codec_allow": "speex"}) == "PCMU"
+
+
+def test_domain_tells_freeswitch_how_to_reach_a_registered_user():
+    # Without a dial-string, bridging to user/<name>@<domain> fails with
+    # "No dial-string available" (MANDATORY_IE_MISSING) and inbound calls die.
+    doc = parse(render_user(account(), "rswitch.local"))
+    domain = doc.getElementsByTagName("domain")[0]
+    dp = {p.getAttribute("name"): p.getAttribute("value")
+          for p in domain.getElementsByTagName("param") if p.parentNode.parentNode is domain}
+    assert dp["dial-string"] == ("{presence_id=${dialed_user}@${dialed_domain}}"
+                                 "${sofia_contact(${dialed_user}@${dialed_domain})}")
