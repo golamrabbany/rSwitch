@@ -79,6 +79,7 @@ async def run_outbound(conn, session) -> None:
     cli_num = await _var(conn, "ROUTE_CLI_NUM")
     cli_name = await _var(conn, "ROUTE_CLI_NAME")
     timeout = await _var(conn, "ROUTE_DIAL_TIMEOUT")
+    await _apply_call_cap(conn)
     await _maybe_record(conn)
 
     if action == "DIAL_INTERNAL":
@@ -120,13 +121,20 @@ async def run_inbound(conn, session) -> None:
         await _play_reject(conn)
         return await finish(conn, session)
 
+    await _apply_call_cap(conn)
     await _maybe_record(conn)
     # Set(JITTERBUFFER(adaptive)=default) on the caller (carrier) leg.
     await conn.execute("jitterbuffer", _JITTERBUFFER)
     # Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT) -- no b(set-jb) here, so
     # the dialled leg is not a QoS-tracked trunk leg (same as Asterisk).
+    # The handler's Set(CALLERID(num|name)) (BD MNP reversed for display) changed
+    # the Asterisk channel, so every later Dial presented it. Only a value the
+    # handler actually set counts -- otherwise FreeSWITCH passes the caller through.
+    cli_num = conn.local_vars.get("CALLERID(num)", "")
+    cli_name = conn.local_vars.get("CALLERID(name)", "")
     status = await dial(conn, await _var(conn, "ROUTE_DIAL_STRING"),
-                        await _var(conn, "ROUTE_DIAL_TIMEOUT"), trunk_leg=False)
+                        await _var(conn, "ROUTE_DIAL_TIMEOUT"), trunk_leg=False,
+                        cli_num=cli_num, cli_name=cli_name)
 
     if status != "ANSWER" and await _should_forward(conn, status):
         # (forward) AGI(.../forward_call); swap in the forward's CDR; Dial(...,60,gT)
@@ -137,7 +145,8 @@ async def run_inbound(conn, session) -> None:
         forward_dial = await _var(conn, "FORWARD_DIAL_STRING")
         if forward_dial:
             await dial(conn, forward_dial, _FORWARD_TIMEOUT,
-                       trunk_leg=trunk_id(forward_dial) is not None)
+                       trunk_leg=trunk_id(forward_dial) is not None,
+                       cli_num=cli_num, cli_name=cli_name)
     await finish(conn, session)
 
 
@@ -198,6 +207,23 @@ async def finish(conn, session) -> None:
     # GotoIf($["${CDR_UUID}" = ""]?done)
     if await _var(conn, "CDR_UUID"):
         await _call_end.handle(conn, session)
+
+
+async def _apply_call_cap(conn) -> None:
+    """Enforce the handler's CHANNEL(ABSOLUTE_TIMEOUT) (the prepaid credit cap).
+
+    Under AGI, set_variable("CHANNEL(ABSOLUTE_TIMEOUT)", n) set Asterisk's own
+    channel timer: hang up n seconds from now. ESL set_variable is local, so the
+    timer is scheduled here, once, before the first dial; failover does not
+    reset it, exactly as with Asterisk.
+    """
+    raw = await _var(conn, "CHANNEL(ABSOLUTE_TIMEOUT)")
+    if not raw:
+        return
+    if not raw.isdecimal() or int(raw) <= 0:
+        logger.warning(f"{conn.get_unique_id()}: ignoring unusable ABSOLUTE_TIMEOUT {raw!r}")
+        return
+    await conn.execute("sched_hangup", f"+{int(raw)} ALLOTTED_TIMEOUT")
 
 
 async def _maybe_record(conn) -> None:

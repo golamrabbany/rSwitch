@@ -296,3 +296,84 @@ async def test_inbound_reject(handlers):
     conn = FakeConn()
     await flows.run_inbound(conn, None)
     assert conn.apps() == ["answer", "sleep", "playback", "hangup"]
+
+
+# --- prepaid call cap ---------------------------------------------------------
+# outbound_handler sets CHANNEL(ABSOLUTE_TIMEOUT) to the seconds the balance
+# covers. Under AGI that set Asterisk's channel timer; over ESL set_variable is
+# local, so the flow must apply it or prepaid calls run past their balance.
+
+async def test_absolute_timeout_becomes_sched_hangup_before_bridge(handlers):
+    handlers["outbound"].sets = outbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": "1234"})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert ("sched_hangup", "+1234 ALLOTTED_TIMEOUT") in conn.executed
+    assert conn.apps().index("sched_hangup") < conn.apps().index("bridge")
+
+
+async def test_absolute_timeout_applied_once_across_failover(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER,
+                                               **{"CHANNEL(ABSOLUTE_TIMEOUT)": "600"})
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert conn.apps().count("sched_hangup") == 1
+
+
+async def test_absolute_timeout_applies_to_internal_and_inbound_too(handlers):
+    handlers["outbound"].sets = {"ROUTE_ACTION": "DIAL_INTERNAL", "CDR_UUID": "u1",
+                                 "ROUTE_DIAL_STRING": "user/1002@rswitch.local",
+                                 "CHANNEL(ABSOLUTE_TIMEOUT)": "90"}
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert ("sched_hangup", "+90 ALLOTTED_TIMEOUT") in conn.executed
+
+    handlers["inbound"].sets = inbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": "45"})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert ("sched_hangup", "+45 ALLOTTED_TIMEOUT") in conn.executed
+
+
+@pytest.mark.parametrize("bad", ["", "0", "-5", "abc", "12; hangup"])
+async def test_unusable_absolute_timeout_is_not_scheduled(handlers, bad):
+    handlers["outbound"].sets = outbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": bad})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert "sched_hangup" not in conn.apps()
+
+
+async def test_no_cap_when_handler_sets_none(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert "sched_hangup" not in conn.apps()
+
+
+# --- inbound caller-ID rewrite --------------------------------------------------
+# inbound_handler reverses BD MNP on the caller number with
+# set_variable("CALLERID(num|name)"). Under AGI that changed the channel's caller
+# ID, so the phone (and any forward) showed the clean number.
+
+async def test_inbound_callerid_rewrite_reaches_dialled_leg(handlers):
+    handlers["inbound"].sets = inbound_route(**{"CALLERID(num)": "01711000000",
+                                                "CALLERID(name)": "01711000000"})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    [arg] = conn.bridges()
+    assert "origination_caller_id_number=01711000000" in arg
+    assert "origination_caller_id_name='01711000000'" in arg
+
+
+async def test_inbound_callerid_rewrite_also_on_forward(handlers):
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfnr",
+                                             FORWARD_DIAL_STRING="sofia/gateway/trunk-both-4/8801812",
+                                             **{"CALLERID(num)": "01711000000"})
+    conn = FakeConn(["NO_ANSWER", "SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert all("origination_caller_id_number=01711000000" in b for b in conn.bridges())
+
+
+async def test_inbound_without_rewrite_leaves_caller_id_alone(handlers):
+    handlers["inbound"].sets = inbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert "origination_caller_id" not in conn.bridges()[0]
