@@ -77,3 +77,16 @@ def test_worker_imports_every_module_beat_schedules():
     imported = set(re.findall(r'"([\w.]+)"', src[src.index("imports"):])) if "imports" in src else set()
     autodiscovered = {f"{pkg}.tasks" for pkg in re.findall(r'"(\w+)"', src[src.index("autodiscover_tasks"):].split(")")[0])}
     assert scheduled - imported - autodiscovered == set()
+
+
+def test_main_does_not_start_asterisk_code():
+    # The engine talks only to FreeSWITCH: no AMI listener, AudioSocket server or
+    # FastAGI server is started, and compose gives it no AMI credentials.
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    main = (root / "python-services" / "main.py").read_text()
+    for name in ("get_ami_listener", "AudioSocketServer(", "start_agi_server", "originate_chanspy"):
+        assert name not in main, name
+    compose = (root / "compose.yaml").read_text()
+    api_block = compose[compose.index("    python-api:"):compose.index("    python-worker:")]
+    assert "ASTERISK_AMI" not in api_block

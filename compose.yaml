@@ -113,10 +113,6 @@ services:
             DATABASE_URL: 'mysql+pymysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             ASYNC_DATABASE_URL: 'mysql+aiomysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             REDIS_URL: 'redis://redis:6379/0'
-            ASTERISK_AMI_HOST: asterisk
-            ASTERISK_AMI_PORT: 5038
-            ASTERISK_AMI_USER: laravel
-            ASTERISK_AMI_SECRET: rSwitch_AMI_s3cret_2024
             FS_ESL_HOST: freeswitch
             FS_ESL_PORT: 8021
             FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
