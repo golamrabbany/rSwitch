@@ -88,3 +88,5 @@ app.conf.update(
 
 # Auto-discover tasks in these modules
 app.autodiscover_tasks(["billing", "broadcast", "monitoring"])
+# autodiscover only imports <package>.tasks; beat also schedules tasks defined elsewhere.
+app.conf.imports = ("billing.credit_control",)

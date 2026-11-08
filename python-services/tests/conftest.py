@@ -34,3 +34,16 @@ if "pydantic_settings" not in sys.modules:
 
     _ps.BaseSettings = _BaseSettings
     sys.modules["pydantic_settings"] = _ps
+
+# celery is not installed in the unit-test environment either. The task modules
+# only need @shared_task to leave the function callable.
+if "celery" not in sys.modules:
+    _celery = types.ModuleType("celery")
+
+    def _shared_task(*args, **kwargs):
+        if args and callable(args[0]) and not kwargs:
+            return args[0]
+        return lambda fn: fn
+
+    _celery.shared_task = _shared_task
+    sys.modules["celery"] = _celery

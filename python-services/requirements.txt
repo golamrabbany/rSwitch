@@ -10,6 +10,9 @@ cryptography==44.0.0  # required by pymysql for MySQL 8 caching_sha2_password (s
 
 # Task queue
 celery[redis]==5.4.0
+# Pinned: celery 5.4 accepts any kombu 5.x, and kombu >= 5.6 requires redis-py >= 6.1,
+# which breaks the worker against redis==5.2.1 below (VersionMismatch at startup).
+kombu==5.4.2
 
 # Redis
 redis==5.2.1

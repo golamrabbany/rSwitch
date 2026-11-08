@@ -65,3 +65,15 @@ def test_lifespan_uses_only_defined_names():
             local.update(x.arg for x in n.args.args)
     used = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
     assert used - local - module_names == set()
+
+
+def test_worker_imports_every_module_beat_schedules():
+    # autodiscover_tasks(["billing", ...]) only imports billing.tasks; the 30 s
+    # credit-control safety net lives in billing.credit_control and was
+    # "unregistered" in the worker, so it never ran.
+    import pathlib, re
+    src = (pathlib.Path(__file__).resolve().parents[1] / "celery_app.py").read_text()
+    scheduled = set(re.findall(r'"task":\s*"([\w.]+)\.\w+"', src))
+    imported = set(re.findall(r'"([\w.]+)"', src[src.index("imports"):])) if "imports" in src else set()
+    autodiscovered = {f"{pkg}.tasks" for pkg in re.findall(r'"(\w+)"', src[src.index("autodiscover_tasks"):].split(")")[0])}
+    assert scheduled - imported - autodiscovered == set()
