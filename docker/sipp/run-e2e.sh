@@ -144,6 +144,11 @@ sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "
 sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
 sleep 2
 check 6 "phone registered" "1" "$(dc exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_A@")"
+PHONE_IP=$(ip_of e2e-phone)
+check 6 "last_registered_ip written" "$PHONE_IP" "$(sql "SELECT last_registered_ip FROM sip_accounts WHERE username='$SIP_A'")"
+contacts=$(dc exec -T laravel.test curl -s -X POST -H 'Content-Type: application/json' \
+  -d "{\"usernames\":[\"$SIP_A\"]}" http://python-api:8000/api/contacts/status 2>/dev/null)
+check 6 "/api/contacts/status reports it" "$PHONE_IP" "$(jq_py "$contacts" "d.get('$SIP_A', {}).get('ip', '')")"
 sipp_in e2e-carrier -sf /scenarios/uac_call_trunk.xml -s "$DID" -key caller 8801711000000 \
   -d 3000 -m 1 -timeout 40s "$FS_IP:5080"
 settle
@@ -174,7 +179,13 @@ sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
 phone_call uac_call.xml 99912345 "$SIP_B" "$SIP_B_PW" 4000
 settle
 uuid=$(latest uuid)
-size=$(dc exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
+# FreeSWITCH finalises the WAV when the channel closes, which can be a couple of
+# seconds after the CDR is written: poll instead of checking once.
+for _ in $(seq 1 20); do
+  size=$(dc exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
+  [ "${size:-0}" -gt 40000 ] && break
+  sleep 0.5
+done
 check 9 "recording > 40 KB" "1" "$([ "${size:-0}" -gt 40000 ] && echo 1 || echo 0)" "size=$size"
 
 # --- 10. engine restart mid-call: the call survives and is still billed ---------------------

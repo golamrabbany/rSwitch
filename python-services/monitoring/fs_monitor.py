@@ -64,6 +64,13 @@ def _profile(channel_name: str) -> str:
     return parts[1] if len(parts) > 2 and parts[0] == "sofia" else ""
 
 
+def _contact_uri(contact: str) -> str:
+    """'"" <sip:7770001@172.18.0.9:5070>' -> 'sip:7770001@172.18.0.9:5070'."""
+    if "<" in contact and ">" in contact:
+        return contact[contact.index("<") + 1:contact.index(">")]
+    return contact.strip()
+
+
 def _sip_username(event: dict) -> str:
     user = event.get("variable_sip_auth_username", "")
     if user:
@@ -77,11 +84,13 @@ def _sip_username(event: dict) -> str:
 class FsMonitor:
     def __init__(self, *, trunk_lookup: Optional[Callable[[str], Optional[str]]] = None,
                  client_lookup: Optional[Callable[[str], str]] = None,
-                 cli_lookup: Optional[Callable[[str, str], Optional[str]]] = None):
+                 cli_lookup: Optional[Callable[[str, str], Optional[str]]] = None,
+                 registration_writer: Optional[Callable[[str, str], None]] = None):
         self.settings = get_settings()
         self._trunk_lookup = trunk_lookup or self._db_trunk_for_ip
         self._client_lookup = client_lookup or self._db_client_for_sip
         self._cli_lookup = cli_lookup or self._redis_cli_owner
+        self._registration_writer = registration_writer or self._db_write_registration
         self._legs: dict[str, ActiveCall] = {}   # every leg, by FreeSWITCH Unique-ID
         self._rows: dict[str, ActiveCall] = {}   # one per call, by caller-leg UUID (= linked_id)
         self._registered_contacts: dict[str, dict] = {}
@@ -149,6 +158,7 @@ class FsMonitor:
         """State after a (re)connect: replaces whatever we held (calls that ended
         while we were away disappear)."""
         await self.load_snapshot(await self._api("show channels as json"))
+        self.load_registrations(await self._api("show registrations as json"))
 
     async def _periodic_snapshot(self) -> None:
         # Any UI desync (missed event, dropped WS frame) self-corrects within 10 s.
@@ -167,6 +177,12 @@ class FsMonitor:
             await self._on_answer(event)
         elif name == "CHANNEL_HANGUP_COMPLETE":
             await self._on_hangup(event)
+        elif name == "CUSTOM":
+            sub = event.get("Event-Subclass", "")
+            if sub == "sofia::register":
+                await self._on_register(event)
+            elif sub in ("sofia::unregister", "sofia::expire"):
+                await self._on_unregister(event)
 
     async def _on_create(self, e: dict) -> None:
         uid = e.get("Unique-ID", "")
@@ -261,6 +277,69 @@ class FsMonitor:
             "reason": reason,
             "stats": self.get_stats(),
         })
+
+    # --- registrations ----------------------------------------------------------------
+
+    async def _on_register(self, e: dict) -> None:
+        """Every re-REGISTER fires this. Only a transition (new phone, or a new IP)
+        is written to sip_accounts and broadcast, as Asterisk's ContactStatus was."""
+        user = e.get("username") or e.get("from-user", "")
+        ip = e.get("network-ip", "")
+        if not user:
+            return
+        known = self._registered_contacts.get(user)
+        entry = {
+            "ip": ip,
+            "uri": _contact_uri(e.get("contact", "")),
+            "user_agent": e.get("user-agent", ""),
+            "registered_at": time.time(),
+            "status": "Avail",
+        }
+        self._registered_contacts[user] = entry
+        if known is not None and known.get("ip") == ip:
+            return
+        try:
+            self._registration_writer(user, ip)
+        except Exception as ex:
+            logger.warning(f"last_registered_at update for {user} failed: {ex}")
+        await self._broadcast({"type": "sip_registered", "username": user, "ip": ip,
+                               "user_agent": entry["user_agent"]})
+
+    async def _on_unregister(self, e: dict) -> None:
+        user = e.get("username") or e.get("from-user", "")
+        if self._registered_contacts.pop(user, None) is not None:
+            await self._broadcast({"type": "sip_unregistered", "username": user})
+
+    def load_registrations(self, registrations_json: str) -> None:
+        """Replace the registered-phone map from `show registrations as json`.
+        Not a transition: no DB writes, no broadcasts. Unreadable input keeps the map."""
+        try:
+            rows = json.loads(registrations_json).get("rows", [])
+        except (ValueError, AttributeError):
+            logger.warning("monitor: unreadable registration list; keeping previous state")
+            return
+        now = time.time()
+        self._registered_contacts = {
+            r["reg_user"]: {
+                "ip": r.get("network_ip", ""),
+                "uri": r.get("url", "").split("/", 2)[-1],
+                "user_agent": r.get("user_agent", ""),
+                "registered_at": now,
+                "status": "Avail",
+            }
+            for r in rows if r.get("reg_user")
+        }
+
+    @staticmethod
+    def _db_write_registration(username: str, ip: str) -> None:
+        # Needs GRANT UPDATE (last_registered_at, last_registered_ip) ON sip_accounts
+        # for the engine's DB user (memory: missing GRANTs failed silently before).
+        from sqlalchemy import text
+        from shared.database import get_sync_engine
+        with get_sync_engine().begin() as conn:
+            conn.execute(text("UPDATE sip_accounts SET last_registered_at = NOW(), "
+                              "last_registered_ip = :ip WHERE username = :username"),
+                         {"ip": ip, "username": username})
 
     # --- snapshot -------------------------------------------------------------------
 

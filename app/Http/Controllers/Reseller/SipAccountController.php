@@ -293,22 +293,8 @@ class SipAccountController extends Controller
                 $contacts = $response->json();
             }
         } catch (\Throwable $e) {
-            // Fallback to Asterisk CLI
-            try {
-                $output = shell_exec('sudo /usr/local/sbin/rswitch-asterisk-status contacts 2>/dev/null');
-                if ($output) {
-                    $lookup = array_flip($usernames);
-                    foreach (explode("\n", $output) as $line) {
-                        if (preg_match('/Contact:\s+(\S+)\/sip:\S+@([\d.]+):\d+\S*\s+\S+\s+(Avail|Unavail)/', $line, $m)) {
-                            if (isset($lookup[$m[1]])) {
-                                $contacts[$m[1]] = ['ip' => $m[2], 'status' => $m[3]];
-                            }
-                        }
-                    }
-                }
-            } catch (\Throwable $e2) {
-                // Silently fail
-            }
+            // Engine unreachable: ask FreeSWITCH directly.
+            $contacts = app(\App\Services\FreeSwitch\Registrations::class)->forUsernames($usernames);
         }
 
         return response()->json($contacts);
