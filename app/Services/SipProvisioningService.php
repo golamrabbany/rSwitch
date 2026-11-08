@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
  * instead asks the rSwitch engine for an account when a phone registers or calls
  * (mod_xml_curl -> python-services/call_control/fs_xml.py), reading sip_accounts
  * directly. So "provisioning" is now only telling FreeSWITCH to forget its cached
- * copy, and reloading the IP ACL when an IP-auth account changes.
+ * copy and reloading the ACL (the sip_ips list of IP-auth accounts).
  *
  * FreeSWITCH being down must never stop an account being saved: failures are
  * logged, as AMI failures were.
@@ -41,7 +41,9 @@ class SipProvisioningService
         if (! $this->flushCache($sip)) {
             return;
         }
-        if (! $skipReload && in_array($sip->auth_type, ['ip', 'both'], true)) {
+        // Always, not only for IP-auth accounts: one that just stopped being IP-auth
+        // (or changed its allowed_ips) must leave the sip_ips ACL too.
+        if (! $skipReload) {
             $this->reloadSwitch();
         }
     }
@@ -56,7 +58,9 @@ class SipProvisioningService
             return;
         }
         $this->api("sofia profile internal flush_inbound_reg {$sip->username}@{$this->domain()} reboot");
-        if (! $skipReload && in_array($sip->auth_type, ['ip', 'both'], true)) {
+        // Always, not only for IP-auth accounts: one that just stopped being IP-auth
+        // (or changed its allowed_ips) must leave the sip_ips ACL too.
+        if (! $skipReload) {
             $this->reloadSwitch();
         }
     }

@@ -97,6 +97,8 @@ class TrunkProvisioningServiceTest extends TestCase
         $this->assertSame('acct', $gw['params']['username']);
         $this->assertSame('p<&"w', $gw['params']['password']);
         $this->assertSame('true', $gw['params']['register']);
+        // The file holds the trunk password: not world-readable.
+        $this->assertSame('0640', substr(sprintf('%o', fileperms("{$this->dir}/trunk-both-{$trunk->id}.xml")), -4));
     }
 
     public function test_incoming_only_trunk_writes_no_gateway_but_reloads_acl(): void

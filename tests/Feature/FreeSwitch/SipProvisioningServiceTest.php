@@ -41,7 +41,8 @@ class SipProvisioningServiceTest extends TestCase
 
         $this->service()->provision($sip);
 
-        $this->assertSame(['xml_flush_cache id 1001 rswitch.local'], $this->esl->commands);
+        // Always reloadacl: an account that just stopped being IP-auth must leave the ACL.
+        $this->assertSame(['xml_flush_cache id 1001 rswitch.local', 'reloadacl'], $this->esl->commands);
         $this->assertSame($before, DB::table('ps_endpoints')->count());
     }
 
@@ -52,6 +53,16 @@ class SipProvisioningServiceTest extends TestCase
         $this->service()->provision($sip);
 
         $this->assertSame(['xml_flush_cache id 1002 rswitch.local', 'reloadacl'], $this->esl->commands);
+    }
+
+    public function test_switching_away_from_ip_auth_reloads_acl(): void
+    {
+        $sip = SipAccount::factory()->create(['username' => '1007', 'auth_type' => 'ip', 'allowed_ips' => '1.2.3.4']);
+        $sip->update(['auth_type' => 'password']);
+
+        $this->service()->provision($sip->fresh());
+
+        $this->assertContains('reloadacl', $this->esl->commands);
     }
 
     public function test_provision_skip_reload_does_not_reloadacl(): void
@@ -72,6 +83,7 @@ class SipProvisioningServiceTest extends TestCase
         $this->assertSame([
             'xml_flush_cache id 1004 rswitch.local',
             'sofia profile internal flush_inbound_reg 1004@rswitch.local reboot',
+            'reloadacl',
         ], $this->esl->commands);
     }
 

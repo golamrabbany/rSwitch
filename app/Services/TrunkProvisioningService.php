@@ -136,6 +136,8 @@ class TrunkProvisioningService
         $target = $this->path($this->trunkId($trunk));
         $tmp = $target.'.tmp';
         File::put($tmp, $xml);
+        // Holds the trunk password: owner + group (FreeSWITCH) only.
+        chmod($tmp, 0640);
         rename($tmp, $target);
 
         return true;
