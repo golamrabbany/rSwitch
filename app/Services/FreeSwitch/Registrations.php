@@ -34,6 +34,8 @@ class Registrations
         }
         $doc = @simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET);
         if ($doc === false || ! isset($doc->registrations)) {
+            Log::warning('Registrations: unreadable reply from FreeSWITCH');
+
             return [];
         }
 
@@ -41,8 +43,11 @@ class Registrations
         $out = [];
         foreach ($doc->registrations->registration as $reg) {
             $user = explode('@', (string) $reg->user, 2)[0];
-            if ($user !== '' && isset($wanted[$user])) {
-                $out[$user] = ['ip' => (string) $reg->{'network-ip'}, 'status' => 'Avail'];
+            $ip = (string) $reg->{'network-ip'};
+            // Only well-formed usernames and real IPs are believed.
+            if (preg_match('/^[A-Za-z0-9_.+-]{1,64}$/', $user) && filter_var($ip, FILTER_VALIDATE_IP)
+                && isset($wanted[$user])) {
+                $out[$user] = ['ip' => $ip, 'status' => 'Avail'];
             }
         }
 

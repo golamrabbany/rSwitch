@@ -55,6 +55,19 @@ class RegistrationsTest extends TestCase
         $this->assertSame(['sofia xmlstatus profile internal reg'], $this->app->make(EslClient::class)->commands);
     }
 
+    public function test_hostile_user_agent_adds_nothing(): void
+    {
+        $regs = $this->withEsl(file_get_contents(__DIR__.'/fixtures/sofia_reg_hostile_agent.xml'));
+        $this->assertSame(['7770001' => ['ip' => '172.18.0.9', 'status' => 'Avail']],
+            $regs->forUsernames(['7770001', '9999']));
+    }
+
+    public function test_malformed_username_or_ip_is_dropped(): void
+    {
+        $regs = $this->withEsl(file_get_contents(__DIR__.'/fixtures/sofia_reg_malformed.xml'));
+        $this->assertSame([], $regs->forUsernames(['7770001', '77 70001;x']));
+    }
+
     public function test_freeswitch_down_gives_empty_not_exception(): void
     {
         $this->assertSame([], $this->withEsl('', true)->forUsernames(['7770001']));

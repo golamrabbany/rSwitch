@@ -135,3 +135,20 @@ def test_unreadable_registration_list_keeps_state(mon):
     assert "7770001" in m.get_registered_contacts()
     m.load_registrations((FIX / "sofia_reg_empty.xml").read_text())
     assert m.get_registered_contacts() == {}
+
+
+# --- phone-controlled fields can't add or alter registrations -------------------
+# Verified live: FreeSWITCH XML-escapes the agent, so a hostile User-Agent stays
+# text. Usernames and IPs are also validated before they are believed.
+
+def test_hostile_user_agent_adds_nothing(mon):
+    m, _, _ = mon
+    m.load_registrations((FIX / "sofia_reg_hostile_agent.xml").read_text())
+    assert set(m.get_registered_contacts()) == {"7770001"}
+    assert m.get_registered_contacts()["7770001"]["ip"] == "172.18.0.9"
+
+
+def test_malformed_username_or_ip_is_dropped(mon):
+    m, _, _ = mon
+    m.load_registrations((FIX / "sofia_reg_malformed.xml").read_text())
+    assert m.get_registered_contacts() == {}

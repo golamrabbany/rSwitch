@@ -14,6 +14,7 @@ browser keys its rows by it.
 
 import asyncio
 import html
+import ipaddress
 import json
 import logging
 import re
@@ -68,6 +69,17 @@ def _profile(channel_name: str) -> str:
     return parts[1] if len(parts) > 2 and parts[0] == "sofia" else ""
 
 
+_SIP_USER = re.compile(r"[A-Za-z0-9_.+-]{1,64}")
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 def _parse_sofia_registrations(xml: str) -> Optional[dict]:
     """`sofia xmlstatus profile internal reg` -> {username: contact entry}, or None
     if unreadable. Regex, not an XML parser: a handful of fields from local output."""
@@ -80,9 +92,10 @@ def _parse_sofia_registrations(xml: str) -> Optional[dict]:
             m = re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S)
             return html.unescape(m.group(1).strip()) if m else ""
         user = field("user").split("@", 1)[0]
-        if not user:
+        ip = field("network-ip")
+        if not _SIP_USER.fullmatch(user) or not _is_ip(ip):
             continue
-        out[user] = {"ip": field("network-ip"), "uri": _contact_uri(field("contact")),
+        out[user] = {"ip": ip, "uri": _contact_uri(field("contact")),
                      "user_agent": field("agent"), "registered_at": now, "status": "Avail"}
     return out
 
