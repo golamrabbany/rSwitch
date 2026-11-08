@@ -15,6 +15,7 @@ same classes the AGI server used; only the transport underneath changed.
 import logging
 import re
 import time
+import unicodedata
 from typing import Optional
 
 from call_control.call_end_handler import CallEndHandler
@@ -46,11 +47,19 @@ def _sound(name: str) -> str:
 
 
 def _quoted(value: str) -> str:
-    """A value for a {var=...} block that cannot close the block or start a new target."""
-    # Backslash too: it escapes the next character in FreeSWITCH's {var} parser,
-    # so a trailing one would turn the closing quote into a literal.
-    cleaned = re.sub(r"['{}\[\]^\\\r\n]", "", value)
+    """A value for a {var=...} block that cannot close the block or start a new target.
+
+    Allowlist, not denylist: caller names come from carriers and the PSTN, and
+    FreeSWITCH's bridge syntax has many special characters (, | : { } [ ] ^ and
+    backslash escapes). Keep letters, digits and combining marks in any script
+    (Bengali vowel signs are marks), spaces and + * # . @ ( ) - _.
+    """
+    cleaned = "".join(c for c in value if _name_char_ok(c))
     return f"'{cleaned}'"
+
+
+def _name_char_ok(c: str) -> bool:
+    return c.isalnum() or c in " +*#.@()-_" or unicodedata.category(c).startswith("M")
 
 
 def _token(value: str) -> str:

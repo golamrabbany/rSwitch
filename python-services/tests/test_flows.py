@@ -401,3 +401,15 @@ async def test_caller_number_is_safe_token_or_quoted_without_escapes(handlers, n
     block, _, target = arg.rpartition("}")
     assert "\\" not in block
     assert target == "user/1001@rswitch.local"
+
+
+@pytest.mark.parametrize("name,kept", [
+    ("A,B|C:_:D<E>", "ABC_DE"),
+    ("Rahim (Office) +88", "Rahim (Office) +88"),
+    ("রহিম", "রহিম"),
+])
+async def test_caller_name_is_allowlisted(handlers, name, kept):
+    handlers["inbound"].sets = inbound_route(**{"CALLERID(num)": "01711", "CALLERID(name)": name})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert f"origination_caller_id_name='{kept}'" in conn.bridges()[0]
