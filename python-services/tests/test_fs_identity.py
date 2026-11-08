@@ -48,3 +48,9 @@ def test_lowest_id_wins_on_shared_ip():
 
 def test_empty_ip_is_none():
     assert trunk_endpoint_for_ip(StubSession([row(4, "both", "10.246.31.4")]), "") is None
+
+
+def test_matches_range_in_incoming_ip_acl():
+    s = StubSession([row(7, "incoming", "9.9.9.9", "10.9.0.0/24")])
+    assert trunk_endpoint_for_ip(s, "10.9.0.77") == "trunk-incoming-7"
+    assert trunk_endpoint_for_ip(s, "10.9.1.77") is None

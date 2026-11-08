@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -474,6 +474,33 @@ async def health_check():
 # ─────────────────────────────────────────────────────
 # Prometheus metrics
 # ─────────────────────────────────────────────────────
+
+
+@app.post("/freeswitch/xml")
+async def freeswitch_xml(request: Request):
+    """mod_xml_curl: SIP directory and ACLs, read live from sip_accounts/trunks.
+
+    FreeSWITCH authenticates with HTTP Basic (freeswitch:FS_XML_SECRET). The
+    body is application/x-www-form-urlencoded; parsed here with the standard
+    library so no multipart dependency is needed.
+    """
+    from urllib.parse import parse_qsl
+
+    from fastapi.responses import Response
+    from call_control.fs_xml import handle_xml_request
+    from shared.database import get_sync_session_factory
+
+    form = dict(parse_qsl((await request.body()).decode("utf-8", "replace")))
+    settings = get_settings()
+    session = get_sync_session_factory()()
+    try:
+        status, body = handle_xml_request(
+            form, request.headers.get("authorization", ""), session,
+            settings.fs_xml_secret, settings.fs_domain,
+        )
+    finally:
+        session.close()
+    return Response(content=body, status_code=status, media_type="text/xml")
 
 
 @app.get("/metrics")
