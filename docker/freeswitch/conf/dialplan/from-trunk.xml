@@ -3,7 +3,9 @@
        python-services/call_control/flows.py run_inbound(). -->
   <context name="from-trunk">
     <extension name="rswitch_route_inbound">
-      <condition field="destination_number" expression="^(.+)$">
+      <!-- Only characters that cannot alter a bridge string (no , | { } [ ] : ^ or spaces).
+           Anything else gets no route here, before it ever reaches the engine. -->
+      <condition field="destination_number" expression="^([A-Za-z0-9_.+*#-]{1,64})$">
         <action application="set" data="rswitch_script=route_inbound"/>
         <action application="socket" data="$${engine_esl_addr} async full"/>
       </condition>

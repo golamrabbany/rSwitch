@@ -24,3 +24,54 @@ def test_trunk_id_from_gateway_dial_string():
 def test_trunk_id_of_a_sip_user_is_none():
     assert trunk_id("user/1001@rswitch.local") is None
     assert trunk_id("") is None
+
+
+# --- injection: FreeSWITCH bridge strings treat , | { } [ ] : ^ and spaces as syntax.
+# A number like "880171,sofia/gateway/trunk-both-4/900" would ring a second,
+# unrated destination; "{var=x}..." would set channel variables.
+
+import pytest
+
+from call_control.dialstring import UnsafeDialTarget
+
+
+@pytest.mark.parametrize("number", [
+    "880171,sofia/gateway/trunk-both-4/900",
+    "880171|sofia/gateway/x/1",
+    "{origination_caller_id_number=1}880171",
+    "[leg_timeout=1]880171",
+    "880171:_:sofia/gateway/x/1",
+    "880 171",
+    "880171^",
+    "",
+    "1" * 33,
+])
+def test_trunk_rejects_unsafe_numbers(number):
+    with pytest.raises(UnsafeDialTarget):
+        trunk(number, "trunk-both-4")
+
+
+@pytest.mark.parametrize("number", ["8801711000000", "+8801711000000", "*99#", "09603519000"])
+def test_trunk_accepts_dialable_numbers(number):
+    assert trunk(number, "trunk-both-4").endswith("/" + number)
+
+
+def test_trunk_rejects_endpoint_that_is_not_a_trunk_name():
+    with pytest.raises(UnsafeDialTarget):
+        trunk("880171", "trunk-both-4/x,user/1001")
+
+
+@pytest.mark.parametrize("username", ["1001,user/1002", "a{b}", "a b", "a|b", ""])
+def test_sip_user_rejects_unsafe_usernames(username):
+    with pytest.raises(UnsafeDialTarget):
+        sip_user(username)
+
+
+def test_sip_user_accepts_normal_usernames():
+    assert sip_user("09603519000") == "user/09603519000@rswitch.local"
+    assert sip_user("alice.desk-2") == "user/alice.desk-2@rswitch.local"
+
+
+def test_ring_all_rejects_if_any_member_is_unsafe():
+    with pytest.raises(UnsafeDialTarget):
+        ring_all(["1001", "1002,sofia/gateway/x/1"])
