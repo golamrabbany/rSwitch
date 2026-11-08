@@ -13,6 +13,7 @@ browser keys its rows by it.
 """
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -30,6 +31,8 @@ _EVENTS = ("CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE
            "CUSTOM sofia::register sofia::unregister sofia::expire sofia::gateway_state")
 _RECONNECT_SECONDS = 5
 _SNAPSHOT_SECONDS = 10
+_REG_RESYNC_SECONDS = 30
+_SOFIA_REG_STATUS = "sofia xmlstatus profile internal reg"
 
 
 async def esl_api(host: str, port: int, password: str, command: str, timeout: float = 5.0) -> str:
@@ -63,6 +66,25 @@ def _user_part(channel_name: str) -> str:
 def _profile(channel_name: str) -> str:
     parts = channel_name.split("/")
     return parts[1] if len(parts) > 2 and parts[0] == "sofia" else ""
+
+
+def _parse_sofia_registrations(xml: str) -> Optional[dict]:
+    """`sofia xmlstatus profile internal reg` -> {username: contact entry}, or None
+    if unreadable. Regex, not an XML parser: a handful of fields from local output."""
+    if "<registrations" not in xml:
+        return None
+    now = time.time()
+    out = {}
+    for block in re.findall(r"<registration>(.*?)</registration>", xml, re.S):
+        def field(tag):
+            m = re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S)
+            return html.unescape(m.group(1).strip()) if m else ""
+        user = field("user").split("@", 1)[0]
+        if not user:
+            continue
+        out[user] = {"ip": field("network-ip"), "uri": _contact_uri(field("contact")),
+                     "user_agent": field("agent"), "registered_at": now, "status": "Avail"}
+    return out
 
 
 def _contact_uri(contact: str) -> str:
@@ -108,6 +130,7 @@ class FsMonitor:
         self._started = True
         spawn(self._run(), name="fs-monitor")
         spawn(self._periodic_snapshot(), name="fs-monitor-snapshot")
+        spawn(self._periodic_registration_resync(), name="fs-monitor-registrations")
 
     async def disconnect(self) -> None:
         self._started = False
@@ -159,7 +182,7 @@ class FsMonitor:
         """State after a (re)connect: replaces whatever we held (calls that ended
         while we were away disappear)."""
         await self.load_snapshot(await self._api("show channels as json"))
-        self.load_registrations(await self._api("show registrations as json"))
+        self.load_registrations(await self._api(_SOFIA_REG_STATUS))
         self.load_gateways(await self._api("sofia xmlstatus gateway"))
 
     async def _periodic_snapshot(self) -> None:
@@ -314,25 +337,47 @@ class FsMonitor:
         if self._registered_contacts.pop(user, None) is not None:
             await self._broadcast({"type": "sip_unregistered", "username": user})
 
-    def load_registrations(self, registrations_json: str) -> None:
-        """Replace the registered-phone map from `show registrations as json`.
-        Not a transition: no DB writes, no broadcasts. Unreadable input keeps the map."""
-        try:
-            rows = json.loads(registrations_json).get("rows", [])
-        except (ValueError, AttributeError):
+    def load_registrations(self, sofia_xml: str) -> None:
+        """Replace the registered-phone map from `sofia xmlstatus profile internal reg`.
+        Not a transition: no DB writes, no broadcasts. Unreadable input keeps the map.
+        Sofia's table, not `show registrations`: the core table keeps a phone after
+        flush_inbound_reg (seen live), so it would report deprovisioned phones."""
+        parsed = _parse_sofia_registrations(sofia_xml)
+        if parsed is None:
             logger.warning("monitor: unreadable registration list; keeping previous state")
             return
-        now = time.time()
-        self._registered_contacts = {
-            r["reg_user"]: {
-                "ip": r.get("network_ip", ""),
-                "uri": r.get("url", "").split("/", 2)[-1],
-                "user_agent": r.get("user_agent", ""),
-                "registered_at": now,
-                "status": "Avail",
-            }
-            for r in rows if r.get("reg_user")
-        }
+        self._registered_contacts = parsed
+
+    async def resync_registrations(self, sofia_xml: str) -> None:
+        """Periodic re-sync: catch what no event reports (a flush_inbound_reg on
+        deprovision sends no unregister event) or what was missed while disconnected."""
+        parsed = _parse_sofia_registrations(sofia_xml)
+        if parsed is None:
+            return
+        for user in set(self._registered_contacts) - set(parsed):
+            self._registered_contacts.pop(user, None)
+            await self._broadcast({"type": "sip_unregistered", "username": user})
+        for user, entry in parsed.items():
+            known = self._registered_contacts.get(user)
+            if known is not None and known.get("ip") == entry["ip"]:
+                continue
+            self._registered_contacts[user] = entry
+            try:
+                self._registration_writer(user, entry["ip"])
+            except Exception as ex:
+                logger.warning(f"last_registered_at update for {user} failed: {ex}")
+            await self._broadcast({"type": "sip_registered", "username": user, "ip": entry["ip"],
+                                   "user_agent": entry["user_agent"]})
+
+    async def _periodic_registration_resync(self) -> None:
+        while self._started:
+            await asyncio.sleep(_REG_RESYNC_SECONDS)
+            if not self._connected:
+                continue
+            try:
+                await self.resync_registrations(await self._api(_SOFIA_REG_STATUS))
+            except Exception as e:
+                logger.debug(f"registration re-sync failed: {e}")
 
     @staticmethod
     def _db_write_registration(username: str, ip: str) -> None:

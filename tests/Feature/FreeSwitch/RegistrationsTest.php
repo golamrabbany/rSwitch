@@ -39,12 +39,20 @@ class RegistrationsTest extends TestCase
 
     public function test_returns_registered_usernames_with_ip(): void
     {
-        $regs = $this->withEsl(file_get_contents(__DIR__.'/fixtures/show_registrations.json'));
+        $regs = $this->withEsl(file_get_contents(__DIR__.'/fixtures/sofia_reg_one.xml'));
 
         $this->assertSame(
             ['7770001' => ['ip' => '172.18.0.9', 'status' => 'Avail']],
             $regs->forUsernames(['7770001', '7770002'])
         );
+    }
+
+    public function test_reads_sofias_table_not_the_core_one(): void
+    {
+        // `show registrations` keeps a phone after flush_inbound_reg; Sofia's table does not.
+        $regs = $this->withEsl(file_get_contents(__DIR__.'/fixtures/sofia_reg_one.xml'));
+        $regs->forUsernames(['7770001']);
+        $this->assertSame(['sofia xmlstatus profile internal reg'], $this->app->make(EslClient::class)->commands);
     }
 
     public function test_freeswitch_down_gives_empty_not_exception(): void

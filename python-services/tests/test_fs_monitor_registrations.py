@@ -88,23 +88,50 @@ async def test_unregister_of_unknown_phone_is_silent(mon):
     assert ws.sent == []
 
 
-async def test_bootstrap_from_show_registrations(mon):
+# Bootstrap and periodic re-sync read Sofia's own table (`sofia xmlstatus profile
+# internal reg`), NOT `show registrations`: the core table keeps a phone after
+# `flush_inbound_reg` (seen live), and a flush sends no unregister event.
+
+async def test_bootstrap_from_sofia_xmlstatus(mon):
     m, ws, writes = mon
-    m.load_registrations((FIX / "show_registrations.json").read_text())
+    m.load_registrations((FIX / "sofia_reg_one.xml").read_text())
     contact = m.get_registered_contacts()["7770001"]
     assert contact["ip"] == "172.18.0.9"
+    assert contact["uri"] == "sip:7770001@172.18.0.9:5070"
     # Bootstrap is the state we already had before a reconnect: no DB writes.
-    assert writes == []
+    assert writes == [] and ws.sent == []
     # ...so a re-REGISTER afterwards is still a non-transition.
     _, reregister, _ = reg_events()
     await m.handle_event(reregister)
     assert writes == [] and ws.sent == []
 
 
-def test_empty_or_bad_registration_list_clears_nothing(mon):
+async def test_resync_drops_flushed_phones(mon):
+    m, ws, writes = mon
+    m.load_registrations((FIX / "sofia_reg_one.xml").read_text())
+    await m.resync_registrations((FIX / "sofia_reg_empty.xml").read_text())
+    assert m.get_registered_contacts() == {}
+    assert ws.sent == [{"type": "sip_unregistered", "username": "7770001"}]
+
+
+async def test_resync_adds_a_missed_registration_as_a_transition(mon):
+    m, ws, writes = mon
+    await m.resync_registrations((FIX / "sofia_reg_one.xml").read_text())
+    assert writes == [("7770001", "172.18.0.9")]
+    assert ws.sent[0]["type"] == "sip_registered"
+
+
+async def test_resync_with_no_change_is_silent(mon):
+    m, ws, writes = mon
+    m.load_registrations((FIX / "sofia_reg_one.xml").read_text())
+    await m.resync_registrations((FIX / "sofia_reg_one.xml").read_text())
+    assert writes == [] and ws.sent == []
+
+
+def test_unreadable_registration_list_keeps_state(mon):
     m, _, _ = mon
-    m.load_registrations((FIX / "show_registrations.json").read_text())
-    m.load_registrations("not json")
+    m.load_registrations((FIX / "sofia_reg_one.xml").read_text())
+    m.load_registrations("not xml")
     assert "7770001" in m.get_registered_contacts()
-    m.load_registrations('{"row_count":0}')
+    m.load_registrations((FIX / "sofia_reg_empty.xml").read_text())
     assert m.get_registered_contacts() == {}

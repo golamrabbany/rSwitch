@@ -25,22 +25,24 @@ class Registrations
             return [];
         }
         try {
-            $rows = json_decode($this->esl->api('show registrations as json'), true)['rows'] ?? [];
+            // Sofia's own table: `show registrations` keeps a phone after flush_inbound_reg.
+            $xml = $this->esl->api('sofia xmlstatus profile internal reg');
         } catch (\Throwable $e) {
             Log::warning("Registrations: FreeSWITCH unreachable - {$e->getMessage()}");
 
             return [];
         }
-        if (! is_array($rows)) {
+        $doc = @simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET);
+        if ($doc === false || ! isset($doc->registrations)) {
             return [];
         }
 
         $wanted = array_flip($usernames);
         $out = [];
-        foreach ($rows as $row) {
-            $user = $row['reg_user'] ?? null;
-            if ($user !== null && isset($wanted[$user])) {
-                $out[$user] = ['ip' => (string) ($row['network_ip'] ?? ''), 'status' => 'Avail'];
+        foreach ($doc->registrations->registration as $reg) {
+            $user = explode('@', (string) $reg->user, 2)[0];
+            if ($user !== '' && isset($wanted[$user])) {
+                $out[$user] = ['ip' => (string) $reg->{'network-ip'}, 'status' => 'Avail'];
             }
         }
 
