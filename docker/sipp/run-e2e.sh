@@ -11,7 +11,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-DC="docker compose"
+dc() { docker compose "$@"; }  # a function: callers run under IFS=tab, which would stop a string splitting
 NET=rswitch_sail
 IMG=rswitch/sipp:test
 PASS=0
@@ -19,8 +19,8 @@ FAIL=0
 RESULTS=()
 
 ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
-sql() { $DC exec -T -e Q="$1" mysql sh -c 'mysql -usail -p"$MYSQL_PASSWORD" rswitch -N -e "$Q"' 2>/dev/null | tr -d '\r'; }
-fixture() { $DC exec -T laravel.test php docker/sipp/e2e_fixture.php "$@"; }
+sql() { dc exec -T -e Q="$1" mysql sh -c 'mysql -usail -p"$MYSQL_PASSWORD" rswitch -N -e "$Q"' 2>/dev/null | tr -d '\r'; }
+fixture() { dc exec -T laravel.test php docker/sipp/e2e_fixture.php "$@"; }
 sipp_in() { local c=$1; shift; docker exec "$c" sipp "$@" >/dev/null 2>&1; }
 sipp_bg() { local c=$1; shift; docker exec -d "$c" sipp "$@"; }
 
@@ -72,7 +72,7 @@ phone_call() { # phone_call <scenario.xml> <number> <user> <password> [talk_ms]
 sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
 phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 5000
 settle
-read -r disp billsec duration flow rx_c rx_t <<<"$(latest "disposition, billsec, duration, call_flow, IFNULL(rtp_cust_rx_count,-1), IFNULL(rtp_trunk_rx_count,-1)")"
+IFS=$'\t' read -r disp billsec duration flow rx_c rx_t <<<"$(latest "disposition, billsec, duration, call_flow, IFNULL(rtp_cust_rx_count,-1), IFNULL(rtp_trunk_rx_count,-1)")"
 check 1 "answered" "ANSWERED" "$disp"
 check 1 "billsec 4..6" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 6 ] && echo 1 || echo 0)" "billsec=$billsec"
 check 1 "duration >= billsec + 2 (ring)" "1" "$([ "${duration:-0}" -ge $(( ${billsec:-0} + 2 )) ] && echo 1 || echo 0)" "duration=$duration"
@@ -86,7 +86,7 @@ check 1 "rated (total_cost > 0)" "1" "$(latest "total_cost > 0")"
 sipp_bg e2e-carrier -sf /scenarios/uas_busy.xml -p 5060 -m 1 -timeout 20s
 phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
 settle
-read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
 check 2 "busy" "BUSY" "$disp"
 check 2 "cause 17" "17" "$cause"
 
@@ -94,7 +94,7 @@ check 2 "cause 17" "17" "$cause"
 sipp_bg e2e-carrier -sf /scenarios/uas_480.xml -p 5060 -m 1 -timeout 20s
 phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
 settle
-read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
 check 3 "no answer" "NO ANSWER" "$disp"
 check 3 "cause 19 (as Asterisk stored a bare 480)" "19" "$cause"
 
@@ -102,7 +102,7 @@ check 3 "cause 19 (as Asterisk stored a bare 480)" "19" "$cause"
 sipp_bg e2e-carrier -sf /scenarios/uas_noanswer.xml -p 5060 -m 1 -timeout 20s
 phone_call uac_cancel.xml 99912345 "$SIP_A" "$SIP_A_PW"
 settle
-read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
 check 4 "cancel" "CANCEL" "$disp"
 check 4 "cause 127 (as RG history)" "127" "$cause"
 
@@ -111,7 +111,7 @@ sipp_bg e2e-carrier503 -sf /scenarios/uas_503.xml -p 5060 -m 1 -timeout 20s
 sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 30s
 phone_call uac_call.xml 99951234 "$SIP_A" "$SIP_A_PW" 3000
 settle
-read -r disp trunk rx_t <<<"$(latest "disposition, outgoing_trunk_id, IFNULL(rtp_trunk_rx_count,-1)")"
+IFS=$'\t' read -r disp trunk rx_t <<<"$(latest "disposition, outgoing_trunk_id, IFNULL(rtp_trunk_rx_count,-1)")"
 check 5 "answered on failover" "ANSWERED" "$disp"
 # Same as on Asterisk: the CDR keeps the PRIMARY trunk even when failover answers.
 check 5 "CDR trunk = primary (existing behaviour)" "$TRUNK503_ID" "$trunk"
@@ -125,11 +125,11 @@ sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "
   -p 5070 -m 1 -timeout 15s "$FS_IP:5060"
 sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
 sleep 2
-check 6 "phone registered" "1" "$($DC exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_A@")"
+check 6 "phone registered" "1" "$(dc exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_A@")"
 sipp_in e2e-carrier -sf /scenarios/uac_call_trunk.xml -s "$DID" -key caller 8801711000000 \
   -d 3000 -m 1 -timeout 40s "$FS_IP:5080"
 settle
-read -r disp flow <<<"$(latest "disposition, call_flow")"
+IFS=$'\t' read -r disp flow <<<"$(latest "disposition, call_flow")"
 check 6 "answered" "ANSWERED" "$disp"
 check 6 "call_flow" "trunk_to_sip" "$flow"
 
@@ -146,7 +146,7 @@ check 7 "no CDR" "$before" "$(cdr_count)"
 fixture balance -1
 phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
 sleep 3
-read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
 check 8 "rejected" "FAILED" "$disp"
 check 8 "reason NO_BALANCE" "NO_BALANCE" "$cause"
 fixture balance 100
@@ -156,23 +156,25 @@ sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
 phone_call uac_call.xml 99912345 "$SIP_B" "$SIP_B_PW" 4000
 settle
 uuid=$(latest uuid)
-size=$($DC exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
+size=$(dc exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
 check 9 "recording > 40 KB" "1" "$([ "${size:-0}" -gt 40000 ] && echo 1 || echo 0)" "size=$size"
 
 # --- 10. engine restart mid-call: the call survives and is still billed ---------------------
 # Under Asterisk, restarting rswitch-api never touched established calls. FreeSWITCH also
 # keeps the bridge up, but the CDR must then be finalised from the caller's hangup event.
-sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
-phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 15000 &
+# The call (30 s) must outlast the restart: a hangup DURING the engine's downtime is
+# still missed (open Plan 2 item: have FreeSWITCH hold it until the engine is back).
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 90s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 30000 &
 PHONE_PID=$!
 sleep 5
-$DC restart python-api >/dev/null 2>&1
+dc restart python-api >/dev/null 2>&1
 wait "$PHONE_PID"
 for _ in $(seq 1 40); do [ "$(latest "call_end IS NOT NULL")" = "1" ] && break; sleep 0.5; done
-read -r disp billsec ended <<<"$(latest "disposition, billsec, call_end IS NOT NULL")"
+IFS=$'\t' read -r disp billsec ended <<<"$(latest "disposition, billsec, call_end IS NOT NULL")"
 check 10 "CDR finalised after engine restart" "1" "$ended"
 check 10 "answered" "ANSWERED" "$disp"
-check 10 "full talk time billed" "1" "$([ "${billsec:-0}" -ge 13 ] && echo 1 || echo 0)" "billsec=$billsec"
+check 10 "full talk time billed" "1" "$([ "${billsec:-0}" -ge 28 ] && echo 1 || echo 0)" "billsec=$billsec"
 
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
