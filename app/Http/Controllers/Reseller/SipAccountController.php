@@ -175,7 +175,7 @@ class SipAccountController extends Controller
 
         $sipAccount->load('user');
 
-        $provisioned = \DB::table('ps_endpoints')->where('id', $sipAccount->username)->exists();
+        $provisioned = $this->provisioning->isProvisioned($sipAccount);
 
         return view('reseller.sip-accounts.show', compact('sipAccount', 'provisioned'));
     }

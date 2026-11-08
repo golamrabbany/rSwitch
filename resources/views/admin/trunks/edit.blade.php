@@ -103,6 +103,13 @@
                             </div>
 
                             <div class="form-group">
+                                <label for="from_domain" class="form-label">From Domain</label>
+                                <input type="text" id="from_domain" name="from_domain" value="{{ old('from_domain', $trunk->from_domain) }}" class="form-input" placeholder="Optional, e.g. 10.246.31.4">
+                                <p class="form-hint">Domain sent in the From header; leave empty to use this server's address</p>
+                                <x-input-error :messages="$errors->get('from_domain')" class="mt-2" />
+                            </div>
+
+                            <div class="form-group">
                                 <label for="transport" class="form-label">Transport</label>
                                 <select id="transport" name="transport" required class="form-input">
                                     <option value="udp" {{ old('transport', $trunk->transport) === 'udp' ? 'selected' : '' }}>UDP</option>

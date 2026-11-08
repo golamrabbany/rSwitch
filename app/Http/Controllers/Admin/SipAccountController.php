@@ -246,8 +246,8 @@ class SipAccountController extends Controller
 
         $sipAccount->load('user');
 
-        // Check if provisioned in Asterisk
-        $provisioned = \DB::table('ps_endpoints')->where('id', $sipAccount->username)->exists();
+        // Whether FreeSWITCH will serve this account
+        $provisioned = $this->provisioning->isProvisioned($sipAccount);
 
         return view('admin.sip-accounts.show', compact('sipAccount', 'provisioned'));
     }

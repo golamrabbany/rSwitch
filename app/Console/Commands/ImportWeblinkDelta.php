@@ -100,7 +100,7 @@ class ImportWeblinkDelta extends Command
             $this->phaseF_upsertSipAccounts($dryRun);
 
             if (!$dryRun && !$this->option('no-provision') && !empty($this->sipsToProvision)) {
-                $this->reloadPjsipOnce();
+                $this->reloadSwitchOnce();
             }
 
             if ($prune) {
@@ -736,11 +736,11 @@ class ImportWeblinkDelta extends Command
         return [substr($fallback, 0, 80), $num];
     }
 
-    private function reloadPjsipOnce(): void
+    private function reloadSwitchOnce(): void
     {
         $this->info('Reloading PJSIP (one-shot)...');
         try {
-            app(SipProvisioningService::class)->reloadPjsip();
+            app(SipProvisioningService::class)->reloadSwitch();
             $this->info('PJSIP reloaded.');
         } catch (\Throwable $e) {
             $this->warn("PJSIP reload failed: {$e->getMessage()} — reload manually on Asterisk.");

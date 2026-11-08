@@ -207,13 +207,6 @@ class ImportWeblink extends Command
 
         Schema::disableForeignKeyConstraints();
 
-        // PJSIP realtime tables
-        DB::table('ps_endpoint_id_ips')->truncate();
-        DB::table('ps_contacts')->truncate();
-        DB::table('ps_aors')->truncate();
-        DB::table('ps_auths')->truncate();
-        DB::table('ps_endpoints')->truncate();
-
         // Application tables
         DB::table('trunk_routes')->truncate();
         DB::table('trunks')->truncate();
@@ -604,7 +597,7 @@ class ImportWeblink extends Command
         // Single PJSIP reload at the end (instead of per-account)
         $this->info('Reloading PJSIP...');
         try {
-            $sipService->reloadPjsip();
+            $sipService->reloadSwitch();
             $this->info('PJSIP reloaded.');
         } catch (\Throwable $e) {
             $this->warn("PJSIP reload failed: {$e->getMessage()} — reload manually on Asterisk.");

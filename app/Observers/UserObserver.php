@@ -56,7 +56,7 @@ class UserObserver
 
         // Single AMI reload after the batch.
         try {
-            $this->sip->reloadPjsip();
+            $this->sip->reloadSwitch();
         } catch (\Throwable $e) {
             Log::warning('UserObserver: PJSIP reload failed after status change', [
                 'user_id' => $user->id,
