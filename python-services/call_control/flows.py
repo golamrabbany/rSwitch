@@ -206,7 +206,9 @@ async def dial(conn, dial_string: str, timeout, *, trunk_leg: bool,
 
 async def finish(conn, session) -> None:
     """Hangup() then [hangup-handler]: finalise the CDR once the channel is gone."""
-    await conn.execute("hangup")
+    # Asterisk's Hangup() reused the failed Dial's cause, so the phone heard why
+    # (486 busy, 480 no answer...). Pass the same cause; a plain hangup otherwise.
+    await conn.execute("hangup", await _failure_cause(conn))
     await conn.wait_for_hangup()
 
     if await _var(conn, "DIALSTATUS") == "ANSWER":
@@ -218,6 +220,13 @@ async def finish(conn, session) -> None:
     # GotoIf($["${CDR_UUID}" = ""]?done)
     if await _var(conn, "CDR_UUID"):
         await _call_end.handle(conn, session)
+
+
+async def _failure_cause(conn) -> str:
+    if await _var(conn, "DIALSTATUS") in ("", "ANSWER"):
+        return ""
+    cause = conn.channel_vars.get("variable_originate_disposition", "")
+    return cause if re.fullmatch(r"[A-Z_]{1,40}", cause) and cause != "SUCCESS" else ""
 
 
 async def _apply_call_cap(conn) -> None:

@@ -413,3 +413,29 @@ async def test_caller_name_is_allowlisted(handlers, name, kept):
     conn = FakeConn(["SUCCESS"])
     await flows.run_inbound(conn, None)
     assert f"origination_caller_id_name='{kept}'" in conn.bridges()[0]
+
+
+# --- the caller hears why the call failed ------------------------------------
+# Asterisk's final Hangup() reused the failed Dial's cause, so a busy callee gave
+# the phone 486 Busy (busy tone). FreeSWITCH's bare `hangup` would clear normally.
+
+@pytest.mark.parametrize("disposition", ["USER_BUSY", "NO_ANSWER", "CALL_REJECTED", "NORMAL_CIRCUIT_CONGESTION"])
+async def test_failed_dial_cause_is_passed_to_hangup(handlers, disposition):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn([disposition])
+    await flows.run_outbound(conn, None)
+    assert conn.executed[-1] == ("hangup", disposition)
+
+
+async def test_answered_call_hangs_up_plainly(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert conn.executed[-1] == ("hangup", "")
+
+
+async def test_unsafe_disposition_is_not_passed_to_hangup(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["USER_BUSY extra"])
+    await flows.run_outbound(conn, None)
+    assert conn.executed[-1] == ("hangup", "")
