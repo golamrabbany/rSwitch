@@ -15,21 +15,34 @@ answering leg's stats with NULL if its event happened to arrive second.
 import asyncio
 import logging
 
+from sqlalchemy import text
+
+from call_control.call_end_handler import CallEndHandler
 from call_control.esl_protocol import read_message
 from call_control.fs_vars import VarsConnection
 from call_control.leg_qos_handler import LegQosHandler
+from shared.background import spawn
 from shared.config import get_settings
 from shared.database import get_sync_session_factory
 
 logger = logging.getLogger(__name__)
 
 _leg_qos = LegQosHandler()
+_call_end = CallEndHandler()
 _RECONNECT_SECONDS = 5
+# How long after the caller hangs up before checking whether the flow already
+# finalised the CDR (it normally does within milliseconds).
+_FINALISE_GRACE = 5.0
 
 
 async def handle_leg_event(event: dict, session_factory) -> None:
     """Pass one hangup event to LegQosHandler if it is an answered trunk leg."""
     if event.get("Event-Name") != "CHANNEL_HANGUP_COMPLETE":
+        return
+    if event.get("variable_rswitch_leg") == "caller":
+        # Off the read loop: it waits a few seconds before checking.
+        spawn(finalise_if_lost(event, session_factory),
+              name=f"finalise-{event.get('variable_CDR_UUID', '')}")
         return
     if event.get("variable_rswitch_leg") != "trunk":
         return
@@ -42,6 +55,42 @@ async def handle_leg_event(event: dict, session_factory) -> None:
         close = getattr(session, "close", None)
         if close:
             close()
+
+
+async def finalise_if_lost(event: dict, session_factory) -> None:
+    """Finalise the CDR from the caller's hangup event if the flow never did.
+
+    The flow normally runs call_end the moment the caller hangs up. If the engine
+    restarted mid-call, FreeSWITCH kept the call up but nobody was left to close
+    the CDR: it would stay in_progress and the call would never be billed.
+    """
+    cdr_uuid = event.get("variable_CDR_UUID", "")
+    if not cdr_uuid:
+        return
+    await asyncio.sleep(_FINALISE_GRACE)
+    session = session_factory()
+    try:
+        if not _needs_finalising(session, cdr_uuid):
+            return
+        logger.warning(f"CDR {cdr_uuid}: call ended without the engine's flow; "
+                       f"finalising from the hangup event")
+        await _call_end.handle(VarsConnection(event), session)
+    finally:
+        close = getattr(session, "close", None)
+        if close:
+            close()
+
+
+def _needs_finalising(session, cdr_uuid: str) -> bool:
+    row = session.execute(
+        text("""
+            SELECT call_end FROM call_records
+            WHERE uuid = :uuid AND call_start >= NOW() - INTERVAL 1 DAY
+            LIMIT 1
+        """),
+        {"uuid": cdr_uuid},
+    ).first()
+    return row is not None and row.call_end is None
 
 
 async def run_leg_event_listener() -> None:
@@ -66,6 +115,8 @@ async def _listen(host: str, port: int, password: str) -> None:
         await _send(writer, "event plain CHANNEL_HANGUP_COMPLETE")
         await read_message(reader)
         await _send(writer, "filter variable_rswitch_leg trunk")
+        await read_message(reader)
+        await _send(writer, "filter variable_rswitch_leg caller")
         await read_message(reader)
         logger.info(f"leg event listener connected to {host}:{port}")
 

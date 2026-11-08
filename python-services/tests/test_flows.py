@@ -247,8 +247,10 @@ async def test_inbound_puts_jitterbuffer_on_caller_leg(handlers):
     handlers["inbound"].sets = inbound_route()
     conn = FakeConn(["SUCCESS"])
     await flows.run_inbound(conn, None)
-    assert conn.apps().index("jitterbuffer") < conn.apps().index("bridge")
-    assert ("jitterbuffer", "60:200") in conn.executed
+    # The jitterbuffer APP needs a live RTP session, which the carrier leg does not
+    # have before the bridge; the channel variable is applied when RTP starts.
+    assert conn.executed.index(("set", "jitterbuffer_msec=60:200")) < conn.apps().index("bridge")
+    assert "jitterbuffer" not in conn.apps()
 
 
 async def test_inbound_cfnr_forwards_on_noanswer(handlers):
@@ -461,3 +463,33 @@ async def test_inbound_sets_continue_on_fail_too(handlers):
     conn = FakeConn(["SUCCESS"])
     await flows.run_inbound(conn, None)
     assert conn.executed.index(("set", "continue_on_fail=true")) < conn.apps().index("bridge")
+
+
+# --- the CDR must be findable from FreeSWITCH alone -------------------------------
+# If the engine restarts mid-call the call survives (FreeSWITCH keeps the bridge),
+# but the CDR id lived only in engine memory. Put it on the caller's channel.
+
+async def test_cdr_uuid_and_caller_tag_are_set_on_the_channel_before_the_bridge(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    b = conn.apps().index("bridge")
+    assert conn.executed.index(("set", "CDR_UUID=u1")) < b
+    assert conn.executed.index(("set", "rswitch_leg=caller")) < b
+
+
+async def test_forward_cdr_is_republished_on_the_channel(handlers):
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfnr",
+                                             FORWARD_DIAL_STRING="sofia/gateway/trunk-both-4/8801812")
+    handlers["forward"].sets = {"FORWARD_CDR_UUID": "fwd-1"}
+    conn = FakeConn(["NO_ANSWER", "SUCCESS"])
+    await flows.run_inbound(conn, None)
+    i = conn.executed.index(("set", "CDR_UUID=fwd-1"))
+    assert i < len(conn.executed) - 1 and conn.executed.index(("set", "CDR_UUID=in-1")) < i
+
+
+async def test_reject_publishes_nothing(handlers):
+    handlers["outbound"].sets = {"ROUTE_ACTION": "REJECT"}
+    conn = FakeConn()
+    await flows.run_outbound(conn, None)
+    assert not any(a == "set" and arg.startswith("CDR_UUID=") for a, arg in conn.executed)

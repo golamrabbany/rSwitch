@@ -109,3 +109,74 @@ async def test_vars_connection_reads_like_a_channel():
     assert await conn.get_variable("CALL_BILLSEC") == "4"
     await conn.set_variable("X", "1")
     assert await conn.get_variable("X") == "1"
+
+
+# --- recovery: finalising a CDR from the caller's hangup event alone -------------
+# When the engine restarts mid-call, the flow's in-memory DIALSTATUS/ANSWEREDTIME/
+# DIALEDTIME are gone; the hangup event must still answer them.
+
+def test_dialstatus_falls_back_to_originate_disposition():
+    assert translate("DIALSTATUS", {"variable_originate_disposition": "SUCCESS"}, {}) == "ANSWER"
+    assert translate("DIALSTATUS", {"variable_originate_disposition": "USER_BUSY"}, {}) == "BUSY"
+    assert translate("DIALSTATUS", {}, {}) is None
+
+
+def test_answeredtime_falls_back_to_billsec_only_when_answered():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_billmsec": "20450"}
+    assert translate("ANSWEREDTIME", v, {}) == "20"
+    assert translate("ANSWEREDTIME", {"variable_originate_disposition": "NO_ANSWER",
+                                      "variable_billmsec": "0"}, {}) == ""
+
+
+def test_dialedtime_falls_back_to_channel_duration():
+    assert translate("DIALEDTIME", {"variable_duration": "23"}, {}) == "23"
+
+
+def test_flow_values_still_win():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_duration": "23"}
+    assert translate("DIALSTATUS", v, {"DIALSTATUS": "CANCEL"}) == "CANCEL"
+    assert translate("DIALEDTIME", v, {"DIALEDTIME": "21"}) == "21"
+
+
+# --- hangup causes match what Asterisk stored for the same carrier answer ----------
+# Measured 2026-11-08: FreeSWITCH reports a bare 480 as NO_USER_RESPONSE (18) and a
+# bare 503 as NORMAL_TEMPORARY_FAILURE (41); Asterisk stored 19 and 34 (its SIP->Q.850
+# table), and RG's reports and ASR analysis are built on those. A Q.850 Reason header
+# from the carrier wins in both switches (480 + cause=31 -> 31 measured on FreeSWITCH).
+
+def _failed(sip_code, fs_cause):
+    return {"variable_last_bridge_hangup_cause": fs_cause,
+            "variable_last_bridge_proto_specific_hangup_cause": f"sip:{sip_code}",
+            "variable_hangup_cause": fs_cause}
+
+
+@pytest.mark.parametrize("sip_code,fs_cause,asterisk_cause", [
+    (480, "NO_USER_RESPONSE", "19"),
+    (503, "NORMAL_TEMPORARY_FAILURE", "34"),
+    (408, "RECOVERY_ON_TIMER_EXPIRE", "18"),
+    (486, "USER_BUSY", "17"),
+    (487, "ORIGINATOR_CANCEL", "127"),
+    (404, "UNALLOCATED_NUMBER", "1"),
+    (403, "CALL_REJECTED", "21"),
+    (603, "CALL_REJECTED", "21"),
+    (484, "INVALID_NUMBER_FORMAT", "28"),
+    (488, "INCOMPATIBLE_DESTINATION", "58"),
+    (500, "NORMAL_TEMPORARY_FAILURE", "38"),
+    (502, "NETWORK_OUT_OF_ORDER", "27"),
+])
+def test_bare_sip_failure_uses_asterisk_cause(sip_code, fs_cause, asterisk_cause):
+    assert translate("HANGUPCAUSE", _failed(sip_code, fs_cause), {}) == asterisk_cause
+
+
+def test_carrier_reason_header_wins():
+    # 480 with "Reason: Q.850;cause=31": FreeSWITCH reports NORMAL_UNSPECIFIED, not its 480 default.
+    assert translate("HANGUPCAUSE", _failed(480, "NORMAL_UNSPECIFIED"), {}) == "31"
+
+
+def test_no_sip_code_keeps_freeswitch_cause():
+    assert translate("HANGUPCAUSE", {"variable_hangup_cause": "NORMAL_CLEARING"}, {}) == "16"
+
+
+def test_unlisted_sip_codes_follow_asterisks_ranges():
+    assert translate("HANGUPCAUSE", _failed(499, "NORMAL_UNSPECIFIED"), {}) == "127"
+    assert translate("HANGUPCAUSE", _failed(599, "NORMAL_UNSPECIFIED"), {}) == "34"

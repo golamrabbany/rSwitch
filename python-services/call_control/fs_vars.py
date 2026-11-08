@@ -104,12 +104,69 @@ def _billsec(v: dict) -> Optional[str]:
         return None
 
 
+# FreeSWITCH's own cause for a bare SIP failure (sofia_glue_sip_cause_to_freeswitch).
+# When the reported cause equals this, the carrier sent no Q.850 Reason header.
+_FS_SIP_DEFAULT = {
+    401: "CALL_REJECTED", 402: "CALL_REJECTED", 403: "CALL_REJECTED", 407: "CALL_REJECTED",
+    603: "CALL_REJECTED", 608: "CALL_REJECTED", 404: "UNALLOCATED_NUMBER",
+    485: "NO_ROUTE_DESTINATION", 604: "NO_ROUTE_DESTINATION", 408: "RECOVERY_ON_TIMER_EXPIRE",
+    504: "RECOVERY_ON_TIMER_EXPIRE", 410: "NUMBER_CHANGED", 413: "INTERWORKING",
+    414: "INTERWORKING", 416: "INTERWORKING", 420: "INTERWORKING", 421: "INTERWORKING",
+    423: "INTERWORKING", 505: "INTERWORKING", 513: "INTERWORKING", 480: "NO_USER_RESPONSE",
+    400: "NORMAL_TEMPORARY_FAILURE", 481: "NORMAL_TEMPORARY_FAILURE",
+    500: "NORMAL_TEMPORARY_FAILURE", 503: "NORMAL_TEMPORARY_FAILURE", 486: "USER_BUSY",
+    600: "USER_BUSY", 484: "INVALID_NUMBER_FORMAT", 488: "INCOMPATIBLE_DESTINATION",
+    606: "INCOMPATIBLE_DESTINATION", 502: "NETWORK_OUT_OF_ORDER", 405: "SERVICE_UNAVAILABLE",
+    406: "SERVICE_NOT_IMPLEMENTED", 415: "SERVICE_NOT_IMPLEMENTED", 501: "SERVICE_NOT_IMPLEMENTED",
+    482: "EXCHANGE_ROUTING_ERROR", 483: "EXCHANGE_ROUTING_ERROR", 487: "ORIGINATOR_CANCEL",
+}
+
+# Asterisk's ast_sip_hangup_sip2cause: what RG stored for a bare SIP failure.
+# Checked against RG history: 480->19, 503->34, 408->18, 486->17, 487->127 (caller
+# cancel), 404->1, 403/603->21, 484->28.
+_ASTERISK_SIP2CAUSE = {
+    401: 21, 403: 21, 404: 1, 405: 127, 407: 21, 408: 18, 409: 41, 410: 22, 411: 127,
+    413: 127, 414: 127, 415: 127, 420: 3, 480: 19, 481: 127, 482: 127, 483: 19, 484: 28,
+    485: 1, 486: 17, 487: 127, 488: 58, 491: 127, 493: 127, 500: 38, 501: 29, 502: 27,
+    503: 34, 504: 102, 505: 127, 600: 17, 603: 21, 604: 1, 606: 58,
+}
+
+
+def _asterisk_sip2cause(code: int) -> str:
+    if code in _ASTERISK_SIP2CAUSE:
+        return str(_ASTERISK_SIP2CAUSE[code])
+    if 400 <= code < 500:
+        return "127"
+    if 500 <= code < 600:
+        return "34"
+    if 600 <= code < 700:
+        return "1"
+    return "16"
+
+
+def _sip_code(v: dict) -> Optional[int]:
+    raw = _first(v, "variable_last_bridge_proto_specific_hangup_cause",
+                 "variable_proto_specific_hangup_cause") or ""
+    if raw.startswith("sip:") and raw[4:].isdecimal():
+        return int(raw[4:])
+    return None
+
+
 def _hangup_cause(v: dict) -> Optional[str]:
     # The dialled leg's cause first (what HANGUPCAUSE meant after Dial()), then
     # why the originate failed, then this channel's own cause.
     name = _first(v, "variable_last_bridge_hangup_cause", "variable_bridge_hangup_cause",
                   "variable_originate_failed_cause", "variable_hangup_cause")
-    return q850(name) if name else None
+    if not name:
+        return None
+    # A bare SIP failure: store what Asterisk stored for it, so cause-based reports
+    # and the ASR analysis stay continuous. A carrier Q.850 Reason header (the
+    # reported cause differs from FreeSWITCH's default for that code) wins, as it
+    # did on Asterisk.
+    code = _sip_code(v)
+    if code is not None and _FS_SIP_DEFAULT.get(code, "NORMAL_UNSPECIFIED") == name.upper():
+        return _asterisk_sip2cause(code)
+    return q850(name)
 
 
 def _rtp_summary(v: dict) -> Optional[str]:
@@ -118,7 +175,22 @@ def _rtp_summary(v: dict) -> Optional[str]:
     return summary_from_freeswitch(v) or None
 
 
+def _answeredtime(v: dict) -> Optional[str]:
+    if not v.get("variable_originate_disposition"):
+        return None
+    if dial_status(v["variable_originate_disposition"]) != "ANSWER":
+        return ""
+    return _billsec(v) or "0"
+
+
+# DIALSTATUS / ANSWEREDTIME / DIALEDTIME are normally set by the flow runner
+# (local_vars win). These fallbacks answer them from the caller's hangup event
+# alone, so leg_events can finalise a CDR if the engine restarted mid-call.
 _TABLE = {
+    "DIALSTATUS": lambda v: (dial_status(v["variable_originate_disposition"])
+                             if v.get("variable_originate_disposition") else None),
+    "ANSWEREDTIME": _answeredtime,
+    "DIALEDTIME": lambda v: v.get("variable_duration") or None,
     "CALLERID(num)": lambda v: v.get("Caller-Caller-ID-Number"),
     "CHANNEL(uniqueid)": lambda v: v.get("Unique-ID"),
     "CHANNEL(pjsip,remote_addr)": _remote_addr,

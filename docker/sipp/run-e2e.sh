@@ -94,7 +94,9 @@ check 2 "cause 17" "17" "$cause"
 sipp_bg e2e-carrier -sf /scenarios/uas_480.xml -p 5060 -m 1 -timeout 20s
 phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
 settle
-check 3 "no answer" "NO ANSWER" "$(latest disposition)"
+read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 3 "no answer" "NO ANSWER" "$disp"
+check 3 "cause 19 (as Asterisk stored a bare 480)" "19" "$cause"
 
 # --- 4. caller cancels while ringing --------------------------------------------------
 sipp_bg e2e-carrier -sf /scenarios/uas_noanswer.xml -p 5060 -m 1 -timeout 20s
@@ -156,6 +158,21 @@ settle
 uuid=$(latest uuid)
 size=$($DC exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
 check 9 "recording > 40 KB" "1" "$([ "${size:-0}" -gt 40000 ] && echo 1 || echo 0)" "size=$size"
+
+# --- 10. engine restart mid-call: the call survives and is still billed ---------------------
+# Under Asterisk, restarting rswitch-api never touched established calls. FreeSWITCH also
+# keeps the bridge up, but the CDR must then be finalised from the caller's hangup event.
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 15000 &
+PHONE_PID=$!
+sleep 5
+$DC restart python-api >/dev/null 2>&1
+wait "$PHONE_PID"
+for _ in $(seq 1 40); do [ "$(latest "call_end IS NOT NULL")" = "1" ] && break; sleep 0.5; done
+read -r disp billsec ended <<<"$(latest "disposition, billsec, call_end IS NOT NULL")"
+check 10 "CDR finalised after engine restart" "1" "$ended"
+check 10 "answered" "ANSWERED" "$disp"
+check 10 "full talk time billed" "1" "$([ "${billsec:-0}" -ge 13 ] && echo 1 || echo 0)" "billsec=$billsec"
 
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"

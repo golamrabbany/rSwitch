@@ -60,3 +60,54 @@ async def test_session_is_closed(leg_qos):
 
     await leg_events.handle_leg_event(trunk_event(), S)
     assert closed == [True]
+
+
+# --- caller legs: finalise a CDR the engine lost --------------------------------
+
+class CallEndRecorder:
+    def __init__(self):
+        self.conns = []
+
+    async def handle(self, conn, session):
+        self.conns.append(conn)
+
+
+def caller_event(**extra):
+    return {"Event-Name": "CHANNEL_HANGUP_COMPLETE", "variable_CDR_UUID": "a1",
+            "variable_rswitch_leg": "caller", "variable_originate_disposition": "SUCCESS",
+            "variable_billmsec": "20450", "variable_duration": "23", **extra}
+
+
+@pytest.fixture
+def call_end(monkeypatch):
+    r = CallEndRecorder()
+    monkeypatch.setattr(leg_events, "_call_end", r)
+    monkeypatch.setattr(leg_events, "_FINALISE_GRACE", 0)
+    return r
+
+
+async def test_caller_leg_with_unfinalised_cdr_is_finalised(call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: uuid == "a1")
+    await leg_events.finalise_if_lost(caller_event(), lambda: None)
+    assert len(call_end.conns) == 1
+    conn = call_end.conns[0]
+    assert await conn.get_variable("DIALSTATUS") == "ANSWER"
+    assert await conn.get_variable("ANSWEREDTIME") == "20"
+
+
+async def test_caller_leg_already_finalised_by_the_flow_is_left_alone(call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: False)
+    await leg_events.finalise_if_lost(caller_event(), lambda: None)
+    assert call_end.conns == []
+
+
+async def test_caller_leg_without_cdr_is_ignored(call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: True)
+    await leg_events.finalise_if_lost(caller_event(variable_CDR_UUID=""), lambda: None)
+    assert call_end.conns == []
+
+
+async def test_caller_event_does_not_go_to_leg_qos(leg_qos, call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: False)
+    await leg_events.handle_leg_event(caller_event(), lambda: None)
+    assert leg_qos.conns == []

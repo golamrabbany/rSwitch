@@ -91,6 +91,7 @@ async def run_outbound(conn, session) -> None:
     cli_num = await _var(conn, "ROUTE_CLI_NUM")
     cli_name = await _var(conn, "ROUTE_CLI_NAME")
     timeout = await _var(conn, "ROUTE_DIAL_TIMEOUT")
+    await _publish_cdr(conn)
     await _apply_call_cap(conn)
     await _maybe_record(conn)
 
@@ -133,10 +134,13 @@ async def run_inbound(conn, session) -> None:
         await _play_reject(conn)
         return await finish(conn, session)
 
+    await _publish_cdr(conn)
     await _apply_call_cap(conn)
     await _maybe_record(conn)
-    # Set(JITTERBUFFER(adaptive)=default) on the caller (carrier) leg.
-    await conn.execute("jitterbuffer", _JITTERBUFFER)
+    # Set(JITTERBUFFER(adaptive)=default) on the caller (carrier) leg. As a channel
+    # variable, applied when RTP starts: the jitterbuffer app needs a live RTP
+    # session, which this leg does not have before the bridge.
+    await conn.execute("set", f"jitterbuffer_msec={_JITTERBUFFER}")
     # Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT) -- no b(set-jb) here, so
     # the dialled leg is not a QoS-tracked trunk leg (same as Asterisk).
     # The handler's Set(CALLERID(num|name)) (BD MNP reversed for display) changed
@@ -154,6 +158,7 @@ async def run_inbound(conn, session) -> None:
         forward_cdr = await _var(conn, "FORWARD_CDR_UUID")
         if forward_cdr:
             await conn.set_variable("CDR_UUID", forward_cdr)
+            await _publish_cdr(conn)
         forward_dial = await _var(conn, "FORWARD_DIAL_STRING")
         if forward_dial:
             await dial(conn, forward_dial, _FORWARD_TIMEOUT,
@@ -228,6 +233,21 @@ async def finish(conn, session) -> None:
     # GotoIf($["${CDR_UUID}" = ""]?done)
     if await _var(conn, "CDR_UUID"):
         await _call_end.handle(conn, session)
+
+
+async def _publish_cdr(conn) -> None:
+    """Put CDR_UUID on the caller's channel as a real FreeSWITCH variable.
+
+    The call outlives the engine: if rswitch-api restarts mid-call, FreeSWITCH
+    keeps the bridge up, but the flow (and its call_end) is gone. With the CDR id
+    on the channel, leg_events can still finalise and bill the call from the
+    caller's hangup event. Under Asterisk the CDR id was a channel variable anyway.
+    """
+    cdr_uuid = await _var(conn, "CDR_UUID")
+    if not cdr_uuid or not _SAFE_TOKEN.fullmatch(cdr_uuid):
+        return
+    await conn.execute("set", f"CDR_UUID={cdr_uuid}")
+    await conn.execute("set", "rswitch_leg=caller")
 
 
 async def _failure_cause(conn) -> str:
