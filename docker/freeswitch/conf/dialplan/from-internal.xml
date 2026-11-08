@@ -1,0 +1,12 @@
+<include>
+  <!-- Phones. The whole call flow ([from-internal] in the old extensions.conf) runs
+       in the rSwitch engine: python-services/call_control/flows.py run_outbound(). -->
+  <context name="from-internal">
+    <extension name="rswitch_route_outbound">
+      <condition field="destination_number" expression="^(.+)$">
+        <action application="set" data="rswitch_script=route_outbound"/>
+        <action application="socket" data="$${engine_esl_addr} async full"/>
+      </condition>
+    </extension>
+  </context>
+</include>

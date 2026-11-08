@@ -20,6 +20,7 @@ services:
             IGNITION_LOCAL_SITES_PATH: '${PWD}'
         volumes:
             - '.:/var/www/html'
+            - 'rswitch-recordings:/var/spool/rswitch/recording'
         networks:
             - sail
         depends_on:
@@ -113,6 +114,14 @@ services:
             ASTERISK_AMI_PORT: 5038
             ASTERISK_AMI_USER: laravel
             ASTERISK_AMI_SECRET: rSwitch_AMI_s3cret_2024
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            FS_DOMAIN: '${FREESWITCH_DOMAIN:-rswitch.local}'
+            FS_XML_SECRET: '${FREESWITCH_XML_SECRET:-change-me}'
+            ENGINE_ESL_HOST: 0.0.0.0
+            ENGINE_ESL_PORT: 8084
+            RECORDING_PATH: /var/spool/rswitch/recording
             LOG_LEVEL: info
         volumes:
             - './python-services:/app'
@@ -123,7 +132,7 @@ services:
                 condition: service_healthy
             redis:
                 condition: service_healthy
-            asterisk:
+            freeswitch:
                 condition: service_started
     python-worker:
         build:
@@ -162,7 +171,44 @@ services:
         depends_on:
             redis:
                 condition: service_healthy
+    freeswitch:
+        build:
+            context: ./docker/freeswitch
+            dockerfile: Dockerfile
+        image: 'rswitch/freeswitch:1.10.12'
+        ports:
+            - '${SIP_PORT:-5060}:5060/udp'
+            - '${SIP_PORT:-5060}:5060/tcp'
+            - '${SIP_TRUNK_PORT:-5080}:5080/udp'
+        environment:
+            FREESWITCH_DOMAIN: '${FREESWITCH_DOMAIN:-rswitch.local}'
+            FREESWITCH_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            FREESWITCH_XML_SECRET: '${FREESWITCH_XML_SECRET:-change-me}'
+            FREESWITCH_XML_URL: 'http://python-api:8000/freeswitch/xml'
+            ENGINE_ESL_ADDR: 'python-api:8084'
+            FS_INTERNAL_PORT: 5060
+            FS_EXTERNAL_PORT: 5080
+        volumes:
+            - './docker/freeswitch/conf:/etc/freeswitch'
+            # Laravel's TrunkProvisioningService writes one gateway file per trunk here.
+            - './storage/freeswitch/gateways:/etc/freeswitch/sip_profiles/external'
+            - 'rswitch-recordings:/var/spool/rswitch/recording'
+        networks:
+            - sail
+    sipp-carrier:
+        build:
+            context: ./docker/sipp
+        image: 'rswitch/sipp:test'
+        profiles:
+            - test
+        command: ['-sf', '/scenarios/uas_answer.xml', '-p', '5060', '-m', '1']
+        networks:
+            - sail
+    # Asterisk is being replaced by FreeSWITCH. Kept until Plan 3 removes it;
+    # start it explicitly with `docker compose --profile asterisk up asterisk`.
     asterisk:
+        profiles:
+            - asterisk
         build:
             context: ./docker/asterisk
             dockerfile: Dockerfile
@@ -198,6 +244,8 @@ networks:
     sail:
         driver: bridge
 volumes:
+    rswitch-recordings:
+        driver: local
     sail-mysql:
         driver: local
     sail-redis:

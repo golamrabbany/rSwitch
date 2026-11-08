@@ -1,0 +1,12 @@
+<include>
+  <!-- Carriers. [from-trunk] in the old extensions.conf; the flow runs in
+       python-services/call_control/flows.py run_inbound(). -->
+  <context name="from-trunk">
+    <extension name="rswitch_route_inbound">
+      <condition field="destination_number" expression="^(.+)$">
+        <action application="set" data="rswitch_script=route_inbound"/>
+        <action application="socket" data="$${engine_esl_addr} async full"/>
+      </condition>
+    </extension>
+  </context>
+</include>
