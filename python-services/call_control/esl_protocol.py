@@ -31,6 +31,10 @@ from shared.config import get_settings
 logger = logging.getLogger(__name__)
 
 _SUBSCRIBED_EVENTS = "CHANNEL_EXECUTE_COMPLETE CHANNEL_HANGUP_COMPLETE"
+# Once the channel has hung up, how long to still wait for an app's
+# EXECUTE_COMPLETE (FreeSWITCH sends it for an app interrupted by the hangup,
+# but never for one it accepted and then could not start).
+_AFTER_HANGUP_GRACE = 2.0
 
 
 def _parse_block(text: str) -> dict[str, str]:
@@ -126,18 +130,31 @@ class EslConnection:
     async def execute(self, app: str, arg: str = "") -> dict[str, str]:
         """Run a dialplan application on this channel and wait for it to finish.
 
-        Returns the CHANNEL_EXECUTE_COMPLETE event, or {} if FreeSWITCH went away.
+        Returns the CHANNEL_EXECUTE_COMPLETE event, or {} when the channel is gone
+        (already hung up, command refused, or FreeSWITCH disconnected) -- a flow
+        must never wait forever on a dead channel.
         """
+        if self._hangup_event is not None or self._eof:
+            return {}
         event_uuid = str(uuid_lib.uuid4())
         lines = ["sendmsg", "call-command: execute", f"execute-app-name: {app}"]
         if arg:
             lines.append(f"execute-app-arg: {arg}")
         lines.append(f"Event-UUID: {event_uuid}")
-        await self._command("\n".join(lines))
-        event = await self._wait_event(
-            lambda e: e.get("Event-Name") == "CHANNEL_EXECUTE_COMPLETE"
-            and e.get("Application-UUID") == event_uuid
-        )
+        reply = await self._command("\n".join(lines))
+        if not reply or reply.get("Reply-Text", "").startswith("-ERR"):
+            return {}
+
+        def done(e):
+            return (e.get("Event-Name") == "CHANNEL_EXECUTE_COMPLETE"
+                    and e.get("Application-UUID") == event_uuid)
+
+        event = await self._wait_event(done, stop_on_hangup=True)
+        if event is None and self._hangup_event is not None:
+            try:
+                event = await asyncio.wait_for(self._wait_event(done), _AFTER_HANGUP_GRACE)
+            except asyncio.TimeoutError:
+                event = None
         return event or {}
 
     async def wait_for_hangup(self, timeout: float = 14400) -> dict[str, str]:
@@ -180,11 +197,15 @@ class EslConnection:
                 return msg
             self._take(msg)
 
-    async def _wait_event(self, match) -> Optional[dict[str, str]]:
+    async def _wait_event(self, match, stop_on_hangup: bool = False) -> Optional[dict[str, str]]:
+        """Next queued or incoming event matching `match`; None on EOF, or (with
+        stop_on_hangup) as soon as the channel's hangup event is seen."""
         for i, queued in enumerate(self._events):
             if match(queued):
                 return self._events.pop(i)
         while True:
+            if stop_on_hangup and self._hangup_event is not None:
+                return None
             msg = await self._read_message()
             if msg is None:
                 return None

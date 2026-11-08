@@ -180,9 +180,10 @@ async def test_record_call_starts_record_session(handlers):
     handlers["outbound"].sets = outbound_route(RECORD_CALL="1")
     conn = FakeConn(["SUCCESS"])
     await flows.run_outbound(conn, None)
-    i = conn.apps().index("bridge")
-    assert conn.executed[i - 2] == ("set", "RECORD_BRIDGE_REQ=true")
-    assert conn.executed[i - 1] == ("record_session", "/var/spool/rswitch/recording/u1.wav")
+    ex = conn.executed
+    req = ex.index(("set", "RECORD_BRIDGE_REQ=true"))
+    rec = ex.index(("record_session", "/var/spool/rswitch/recording/u1.wav"))
+    assert req < rec < conn.apps().index("bridge")
 
 
 async def test_unsafe_cli_name_cannot_break_out_of_the_variable_block(handlers):
@@ -439,3 +440,24 @@ async def test_unsafe_disposition_is_not_passed_to_hangup(handlers):
     conn = FakeConn(["USER_BUSY extra"])
     await flows.run_outbound(conn, None)
     assert conn.executed[-1] == ("hangup", "")
+
+
+# --- a failed bridge must not end the call -------------------------------------
+# Asterisk's Dial() fell through to the next dialplan line; FreeSWITCH hangs the
+# caller up after a failed bridge unless continue_on_fail is set -- which would
+# kill failover and CFNR/CFB forwarding.
+
+async def test_continue_on_fail_is_set_before_the_first_bridge(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    i = conn.executed.index(("set", "continue_on_fail=true"))
+    assert i < conn.apps().index("bridge")
+    assert conn.executed.count(("set", "continue_on_fail=true")) == 1
+
+
+async def test_inbound_sets_continue_on_fail_too(handlers):
+    handlers["inbound"].sets = inbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert conn.executed.index(("set", "continue_on_fail=true")) < conn.apps().index("bridge")

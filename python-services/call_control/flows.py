@@ -40,6 +40,7 @@ _SOUND_ERROR = "an-error-has-occurred"
 _JITTERBUFFER = "60:200"
 _FORWARD_TIMEOUT = "60"
 _SAFE_TOKEN = re.compile(r"[A-Za-z0-9+*#._-]+")
+_CONTINUE_ON_FAIL_SET = "_rswitch_continue_on_fail"
 
 
 def _sound(name: str) -> str:
@@ -192,6 +193,13 @@ async def dial(conn, dial_string: str, timeout, *, trunk_leg: bool,
     if timeout:
         leg_vars.append(f"leg_timeout={_token(str(timeout))}")
     target = "{" + ",".join(leg_vars) + "}" + dial_string if leg_vars else dial_string
+
+    # Asterisk's Dial() fell through to the next dialplan line on failure;
+    # FreeSWITCH hangs the caller up after a failed bridge unless told not to,
+    # which would kill failover and CFNR/CFB forwarding.
+    if conn.local_vars.get(_CONTINUE_ON_FAIL_SET) != "1":
+        await conn.execute("set", "continue_on_fail=true")
+        conn.local_vars[_CONTINUE_ON_FAIL_SET] = "1"
 
     started = time.monotonic()
     await conn.execute("bridge", target)

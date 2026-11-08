@@ -199,3 +199,37 @@ async def test_playback_and_wait_map_to_freeswitch_apps():
     r.feed_data(reply())
     r.feed_data(event({"Event-Name": "CHANNEL_EXECUTE_COMPLETE", "Application-UUID": uuid2}))
     await asyncio.wait_for(task, 1)
+
+
+# --- a channel that is already gone must not hang the flow ----------------------
+
+async def test_execute_after_hangup_returns_immediately():
+    conn, r, w = await make_conn()
+    r.feed_data(event({"Event-Name": "CHANNEL_HANGUP_COMPLETE", "variable_hangup_cause": "INVALID_GATEWAY"}))
+    await asyncio.wait_for(conn.wait_for_hangup(timeout=1), 1)
+    before = len(w.data)
+    assert await asyncio.wait_for(conn.execute("hangup"), 1) == {}
+    assert len(w.data) == before   # nothing sent to a dead channel
+
+
+async def test_execute_refused_by_freeswitch_returns_immediately():
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.execute("playback", "/x.wav"))
+    await wait_for_written(w, r"Event-UUID: (\S+)\n\n")
+    r.feed_data(reply("-ERR invalid session id [a-leg-uuid]"))
+    assert await asyncio.wait_for(task, 1) == {}
+
+
+async def test_hangup_while_waiting_for_an_app_that_never_completes(monkeypatch):
+    # FreeSWITCH accepted the sendmsg but the channel hung up before running it:
+    # no EXECUTE_COMPLETE will ever come. Give up shortly after the hangup.
+    from call_control import esl_protocol
+    monkeypatch.setattr(esl_protocol, "_AFTER_HANGUP_GRACE", 0.05)
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.execute("bridge", "x"))
+    await wait_for_written(w, r"Event-UUID: (\S+)\n\n")
+    r.feed_data(reply())
+    r.feed_data(event({"Event-Name": "CHANNEL_HANGUP_COMPLETE"}))
+    assert await asyncio.wait_for(task, 1) == {}
+    # ...and the hangup event is still there for finish().
+    assert (await asyncio.wait_for(conn.wait_for_hangup(timeout=1), 1))["Event-Name"] == "CHANNEL_HANGUP_COMPLETE"
