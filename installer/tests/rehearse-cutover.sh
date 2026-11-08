@@ -5,8 +5,8 @@
 # An Ubuntu 24.04 container running systemd (as RG does) gets Asterisk from apt,
 # a MySQL with ps_* sample rows, and an rSwitch app dir under git. Then, as the
 # runbook does: snapshot-asterisk.sh -> FreeSWITCH config + write-env.sh ->
-# preflight.sh (0 failures) -> stop + purge Asterisk -> start FreeSWITCH ->
-# rollback.sh. Exit 0 only if Asterisk comes back at the snapshotted version
+# preflight.sh (0 failures) -> mask Asterisk -> start FreeSWITCH -> rollback.sh;
+# then again with Asterisk purged, so rollback's reinstall path runs too. Exit 0 only if Asterisk comes back at the snapshotted version
 # with its config and ps_* rows, and the app and .env files are the old ones.
 #
 # The FreeSWITCH build is cached in the image rswitch/rehearse-cutover:1 (a layer
@@ -105,50 +105,66 @@ inside 'cd /root/fs-cutover-snapshot && sha256sum -c --quiet SHA256SUMS && test 
   && pass "snapshot complete, checksummed, secrets redacted" || fail "snapshot contents"
 [ "$(inside 'systemctl is-active asterisk')" = active ] && pass "snapshot left Asterisk running" || fail "snapshot disturbed Asterisk"
 
-inside '. /repo/installer/lib/freeswitch.sh && fs_setup_dirs && fs_install_config /repo && fs_install_systemd_unit /repo' >/dev/null 2>&1 \
+inside '. /repo/installer/lib/freeswitch.sh && fs_setup_dirs && fs_install_config /repo && fs_install_systemd_unit /repo --no-enable' >/dev/null 2>&1 \
   && pass "FreeSWITCH config staged (switch not started)" || fail "FreeSWITCH config"
 inside 'FS_INTERNAL_IP=127.0.0.1 FS_EXTERNAL_IP=127.0.0.1 FS_EXTERNAL_PORT=5080 /repo/installer/cutover/write-env.sh /var/www/rswitch' > /tmp/fs-cutover-env.log 2>&1 \
   && pass "write-env.sh" || fail "write-env.sh (see /tmp/fs-cutover-env.log)"
 inside 'FS_INTERNAL_IP=127.0.0.1 FS_EXTERNAL_IP=127.0.0.1 FS_EXTERNAL_PORT=5080 /repo/installer/cutover/write-env.sh /var/www/rswitch' >/dev/null 2>&1
 [ "$(inside 'cat /var/www/rswitch/.env.pre-freeswitch | grep -c AMI_SECRET=old')" = 1 ] && pass "write-env.sh twice keeps the original .env backup" || fail "pre-freeswitch backup overwritten"
-inside '/repo/installer/cutover/preflight.sh /var/www/rswitch' > /tmp/fs-cutover-preflight.log 2>&1
+[ "$(inside 'systemctl is-enabled freeswitch' 2>/dev/null)" != enabled ] && pass "FreeSWITCH staged but not enabled (a reboot cannot start it)" || fail "FreeSWITCH enabled before the window"
+inside 'systemctl show freeswitch -p After' | grep -q supervisor.service && inside 'systemctl cat freeswitch' | grep -q "api/health" \
+  && pass "FreeSWITCH waits for the engine at boot" || fail "unit does not wait for the engine"
+inside '/repo/installer/cutover/preflight.sh /var/www/rswitch /root/fs-cutover-snapshot' > /tmp/fs-cutover-preflight.log 2>&1
 rc=$?
-[ "$rc" -eq 0 ] && pass "preflight.sh: 0 failures" || fail "preflight.sh: $rc failures (see /tmp/fs-cutover-preflight.log)"
+[ "$rc" -eq 0 ] && pass "preflight.sh (with rollback prerequisites): 0 failures" || fail "preflight.sh: $rc failures (see /tmp/fs-cutover-preflight.log)"
 
-echo "--- the window"
-t0=$SECONDS
-inside 'systemctl stop asterisk && systemctl disable --quiet asterisk && DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "asterisk*" >/dev/null 2>&1 && systemctl enable --now --quiet freeswitch' \
-  && pass "Asterisk stopped + purged, FreeSWITCH enabled" || fail "window commands"
-inside '/repo/installer/cutover/fail2ban-to-freeswitch.sh' > /tmp/fs-cutover-f2b.log 2>&1 && pass "fail2ban-to-freeswitch.sh" || fail "fail2ban-to-freeswitch.sh (see /tmp/fs-cutover-f2b.log)"
-sleep 2
-inside 'fail2ban-client status' > /tmp/fs-cutover-f2b-status.txt 2>&1
-grep -q "freeswitch" /tmp/fs-cutover-f2b-status.txt && ! grep -q "asterisk" /tmp/fs-cutover-f2b-status.txt && grep -q "sshd" /tmp/fs-cutover-f2b-status.txt \
-  && pass "fail2ban running: freeswitch + sshd jails, no asterisk jail" || fail "fail2ban after swap: $(tr '\n' ' ' < /tmp/fs-cutover-f2b-status.txt)"
-for _ in $(seq 1 30); do [ "$(inside 'fs_cli -x "sofia status" 2>/dev/null | grep -c RUNNING')" = 2 ] && break; sleep 1; done
-[ "$(inside 'fs_cli -x "sofia status" 2>/dev/null | grep -c RUNNING')" = 2 ] && pass "FreeSWITCH: 2 Sofia profiles RUNNING ($((SECONDS - t0)) s)" || fail "FreeSWITCH profiles"
-inside 'command -v asterisk' >/dev/null 2>&1 && fail "asterisk binary still present" || pass "asterisk binary gone"
+window() { # window <stop-commands>: the runbook's switch-over, then its checks
+  local t0=$SECONDS
+  inside '/repo/installer/cutover/fail2ban-to-freeswitch.sh' > /tmp/fs-cutover-f2b.log 2>&1 && pass "fail2ban-to-freeswitch.sh" || fail "fail2ban-to-freeswitch.sh (see /tmp/fs-cutover-f2b.log)"
+  inside "$1 && systemctl enable --now --quiet freeswitch" >/dev/null 2>&1 && pass "window: $1" || fail "window commands: $1"
+  sleep 2
+  inside 'fail2ban-client status' > /tmp/fs-cutover-f2b-status.txt 2>&1
+  grep -q "freeswitch" /tmp/fs-cutover-f2b-status.txt && ! grep -q "asterisk" /tmp/fs-cutover-f2b-status.txt && grep -q "sshd" /tmp/fs-cutover-f2b-status.txt \
+    && pass "fail2ban running: freeswitch + sshd jails, no asterisk jail" || fail "fail2ban after swap: $(tr '\n' ' ' < /tmp/fs-cutover-f2b-status.txt)"
+  inside 'fail2ban-client get freeswitch logpath' | grep -q /var/log/freeswitch/freeswitch.log \
+    && pass "freeswitch jail reads freeswitch.log" || fail "freeswitch jail monitors no file"
+  for _ in $(seq 1 90); do [ "$(inside 'fs_cli -x "sofia status" 2>/dev/null | grep -c RUNNING')" = 2 ] && break; sleep 1; done
+  [ "$(inside 'fs_cli -x "sofia status" 2>/dev/null | grep -c RUNNING')" = 2 ] && pass "FreeSWITCH: 2 Sofia profiles RUNNING ($((SECONDS - t0)) s, incl. the engine wait)" || fail "FreeSWITCH profiles"
+}
 
-echo "--- rollback"
-t0=$SECONDS
-inside '/repo/installer/cutover/rollback.sh /root/fs-cutover-snapshot /var/www/rswitch' > /tmp/fs-cutover-rollback.log 2>&1 \
-  && pass "rollback.sh ($((SECONDS - t0)) s)" || fail "rollback.sh (see /tmp/fs-cutover-rollback.log)"
-for _ in $(seq 1 20); do inside "asterisk -rx 'core show version'" >/dev/null 2>&1 && break; sleep 1; done
-got=$(inside "asterisk -rx 'core show version'" 2>/dev/null | awk '/^Asterisk/{print $2}')
-[ -n "$got" ] && [ "$got" = "$AST_VERSION" ] && pass "Asterisk back at $got" || fail "Asterisk version after rollback: '$got' (want $AST_VERSION)"
-inside 'grep -q "; rSwitch marker" /etc/asterisk/pjsip.conf' && pass "/etc/asterisk restored" || fail "/etc/asterisk not restored"
-sleep 2
-inside 'fail2ban-client status' > /tmp/fs-cutover-f2b-status.txt 2>&1
-grep -q "asterisk" /tmp/fs-cutover-f2b-status.txt && ! grep -q "freeswitch" /tmp/fs-cutover-f2b-status.txt \
-  && pass "fail2ban back to the asterisk jail" || fail "fail2ban after rollback: $(tr '\n' ' ' < /tmp/fs-cutover-f2b-status.txt)"
-[ "$(inside 'stat -c %U /etc/asterisk/pjsip.conf')" = asterisk ] && pass "/etc/asterisk owned by asterisk" || fail "/etc/asterisk ownership"
-[ "$(inside 'systemctl is-enabled asterisk' 2>/dev/null)" = enabled ] && pass "asterisk enabled" || fail "asterisk not enabled"
-[ "$(inside 'systemctl is-active freeswitch' 2>/dev/null)" != active ] && [ "$(inside 'systemctl is-enabled freeswitch' 2>/dev/null)" != enabled ] \
-  && pass "FreeSWITCH stopped and disabled" || fail "FreeSWITCH still running/enabled"
-PS_COUNTS_AFTER=$(sqlr "SELECT CONCAT_WS(',',(SELECT COUNT(*) FROM ps_endpoints),(SELECT COUNT(*) FROM ps_auths),(SELECT COUNT(*) FROM ps_aors),(SELECT COUNT(*) FROM ps_contacts),(SELECT COUNT(*) FROM ps_endpoint_id_ips))")
-[ "$PS_COUNTS_AFTER" = "$PS_COUNTS_BEFORE" ] && pass "ps_* row counts match the snapshot ($PS_COUNTS_AFTER)" || fail "ps_* counts $PS_COUNTS_AFTER != $PS_COUNTS_BEFORE"
-[ "$(inside 'cat /var/www/rswitch/VERSION')" = old ] && pass "app back at tag pre-freeswitch-cutover" || fail "app not rolled back"
-inside 'grep -q "^AMI_SECRET=old$" /var/www/rswitch/.env && grep -q "^ASTERISK_AMI_SECRET=old$" /var/www/rswitch/python-services/.env && ! grep -q FREESWITCH_ESL /var/www/rswitch/.env' \
-  && pass "both .env files restored" || fail ".env files not restored"
+rollback() { # rollback <label>: run rollback.sh and check everything came back
+  local t0=$SECONDS got
+  inside '/repo/installer/cutover/rollback.sh /root/fs-cutover-snapshot /var/www/rswitch' > /tmp/fs-cutover-rollback-$1.log 2>&1 \
+    && pass "$1: rollback.sh ($((SECONDS - t0)) s)" || fail "$1: rollback.sh (see /tmp/fs-cutover-rollback-$1.log)"
+  for _ in $(seq 1 20); do inside "asterisk -rx 'core show version'" >/dev/null 2>&1 && break; sleep 1; done
+  got=$(inside "asterisk -rx 'core show version'" 2>/dev/null | awk '/^Asterisk/{print $2}')
+  [ -n "$got" ] && [ "$got" = "$AST_VERSION" ] && pass "$1: Asterisk back at $got" || fail "$1: Asterisk version after rollback: '$got' (want $AST_VERSION)"
+  inside 'grep -q "; rSwitch marker" /etc/asterisk/pjsip.conf' && pass "$1: /etc/asterisk restored" || fail "$1: /etc/asterisk not restored"
+  [ "$(inside 'stat -c %U /etc/asterisk/pjsip.conf')" = asterisk ] && pass "$1: /etc/asterisk owned by asterisk" || fail "$1: /etc/asterisk ownership"
+  sleep 2
+  inside 'fail2ban-client status' > /tmp/fs-cutover-f2b-status.txt 2>&1
+  grep -q "asterisk" /tmp/fs-cutover-f2b-status.txt && ! grep -q "freeswitch" /tmp/fs-cutover-f2b-status.txt \
+    && pass "$1: fail2ban back to the asterisk jail" || fail "$1: fail2ban after rollback: $(tr '\n' ' ' < /tmp/fs-cutover-f2b-status.txt)"
+  [ "$(inside 'systemctl is-enabled asterisk' 2>/dev/null)" = enabled ] && pass "$1: asterisk enabled" || fail "$1: asterisk not enabled"
+  [ "$(inside 'systemctl is-active freeswitch' 2>/dev/null)" != active ] && [ "$(inside 'systemctl is-enabled freeswitch' 2>/dev/null)" != enabled ] \
+    && pass "$1: FreeSWITCH stopped and disabled" || fail "$1: FreeSWITCH still running/enabled"
+  local counts
+  counts=$(sqlr "SELECT CONCAT_WS(',',(SELECT COUNT(*) FROM ps_endpoints),(SELECT COUNT(*) FROM ps_auths),(SELECT COUNT(*) FROM ps_aors),(SELECT COUNT(*) FROM ps_contacts),(SELECT COUNT(*) FROM ps_endpoint_id_ips))")
+  [ "$counts" = "$PS_COUNTS_BEFORE" ] && pass "$1: ps_* row counts match the snapshot ($counts)" || fail "$1: ps_* counts $counts != $PS_COUNTS_BEFORE"
+  [ "$(inside 'cat /var/www/rswitch/VERSION')" = old ] && pass "$1: app back at tag pre-freeswitch-cutover" || fail "$1: app not rolled back"
+  inside 'grep -q "^AMI_SECRET=old$" /var/www/rswitch/.env && grep -q "^ASTERISK_AMI_SECRET=old$" /var/www/rswitch/python-services/.env && ! grep -q FREESWITCH_ESL /var/www/rswitch/.env' \
+    && pass "$1: both .env files restored" || fail "$1: .env files not restored"
+}
+
+echo "--- A. the window as the runbook does it (Asterisk masked, not purged) and its rollback"
+window 'systemctl stop asterisk && systemctl disable --quiet asterisk && systemctl mask --quiet asterisk'
+rollback A
+
+echo "--- B. after a purge (the post-reconciliation state): rollback reinstalls from the saved .debs"
+inside 'cd /var/www/rswitch && sudo -u www-data git checkout -q master' >/dev/null 2>&1
+window 'systemctl stop asterisk && systemctl disable --quiet asterisk && DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "asterisk*" >/dev/null 2>&1'
+inside 'command -v asterisk' >/dev/null 2>&1 && fail "B: asterisk binary still present after purge" || pass "B: asterisk purged"
+rollback B
 
 echo "failed=$FAIL"
 [ "$FAIL" -eq 0 ]

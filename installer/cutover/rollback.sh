@@ -5,7 +5,9 @@
 #
 # Prints each step and stops at the first failure (the message names the step).
 #   1. stop + disable FreeSWITCH
-#   2. reinstall the snapshotted Asterisk package versions (saved .debs first)
+#   2. Asterisk packages: the window only masks Asterisk, so they are normally
+#      still installed (nothing to do); after a purge, reinstall the snapshotted
+#      versions (saved .debs first)
 #   3. restore /etc/asterisk (+ODBC, drop-ins), fail2ban, and the ps_* tables
 #   4. restore Laravel + engine .env from the .env.pre-freeswitch backups
 #   5. app code back to the git tag pre-freeswitch-cutover (or the snapshot's app.tgz)
@@ -33,21 +35,30 @@ systemctl stop freeswitch 2>/dev/null || true
 systemctl disable --quiet freeswitch 2>/dev/null || true
 if systemctl is-active --quiet freeswitch; then echo "FreeSWITCH is still running" >&2; false; fi
 
-step "Reinstall Asterisk at the snapshotted versions"
+step "Asterisk packages at the snapshotted versions"
 mapfile -t PKGS < asterisk-packages.txt
-apt_opts=(-y -q --allow-downgrades -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
-if compgen -G "$SNAP/debs/*.deb" >/dev/null; then
-    chmod -R a+rX "$SNAP/debs"   # apt's sandbox user reads them
-    apt-get install "${apt_opts[@]}" "$SNAP"/debs/*.deb
-else
-    apt-get update -q
-    apt-get install "${apt_opts[@]}" "${PKGS[@]}"
-fi
+installed_ok=1
 for p in "${PKGS[@]}"; do
-    have=$(dpkg-query -W -f='${Version}' "${p%%=*}")
-    [[ "$have" == "${p#*=}" ]] || { echo "${p%%=*} is $have, wanted ${p#*=}" >&2; false; }
+    [[ "$(dpkg-query -W -f='${db:Status-Abbrev} ${Version}' "${p%%=*}" 2>/dev/null)" == "ii  ${p#*=}" ]] || installed_ok=0
 done
-systemctl stop asterisk 2>/dev/null || true   # the package started it on stock config
+systemctl unmask asterisk 2>/dev/null || true
+if [[ $installed_ok -eq 1 ]]; then
+    echo "still installed (the window masked Asterisk): no reinstall needed"
+else
+    apt_opts=(-y -q --allow-downgrades -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    if compgen -G "$SNAP/debs/*.deb" >/dev/null; then
+        chmod -R a+rX "$SNAP/debs"   # apt's sandbox user reads them
+        apt-get install "${apt_opts[@]}" "$SNAP"/debs/*.deb
+    else
+        apt-get update -q
+        apt-get install "${apt_opts[@]}" "${PKGS[@]}"
+    fi
+    for p in "${PKGS[@]}"; do
+        have=$(dpkg-query -W -f='${Version}' "${p%%=*}")
+        [[ "$have" == "${p#*=}" ]] || { echo "${p%%=*} is $have, wanted ${p#*=}" >&2; false; }
+    done
+    systemctl stop asterisk 2>/dev/null || true   # the package started it on stock config
+fi
 
 step "Restore /etc/asterisk, fail2ban and the ps_* tables"
 tar xzf etc-asterisk.tgz -C / --no-same-owner

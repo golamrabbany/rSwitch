@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Is this server ready for the FreeSWITCH cutover? Read-only.
 #
-#   preflight.sh [app_dir=/var/www/rswitch]
+#   preflight.sh [app_dir=/var/www/rswitch] [snapshot_dir]
+#
+# With a snapshot dir it also checks what rollback.sh will need from it.
 #
 # Exit code = number of failed checks (0 = go). Before the window, expect the
 # environment checks to fail until write-env.sh has run; Asterisk on 5060 is
 # reported (INFO), not failed, until it is stopped in the window.
 set -uo pipefail
 APP=${1:-/var/www/rswitch}
+SNAP=${2:-}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/freeswitch.sh
 source "$HERE/../lib/freeswitch.sh"
@@ -161,6 +164,21 @@ kv=$("$APP/python-services/venv/bin/python" -c "import kombu; print(kombu.__vers
 echo "8. Disk"
 free_gb=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
 [[ "${free_gb:-0}" -ge 5 ]] && ok "${free_gb} GB free on /" || bad "only ${free_gb:-0} GB free on / (need 5)"
+
+if [[ -n "$SNAP" ]]; then
+    echo "9. Rollback prerequisites ($SNAP)"
+    (cd "$SNAP" 2>/dev/null && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1) \
+        && ok "snapshot checksums" || bad "snapshot missing or altered (run snapshot-asterisk.sh)"
+    compgen -G "$SNAP/debs/*.deb" >/dev/null && ok "Asterisk .debs saved ($(ls "$SNAP"/debs/*.deb | wc -l))" \
+        || bad "no .debs in $SNAP/debs: a rollback after a purge would need the Ubuntu archive"
+    if [[ -d "$APP/.git" ]]; then
+        sudo -u "$(stat -c %U "$APP/.git")" git -c core.hooksPath=/dev/null -C "$APP" \
+            rev-parse -q --verify refs/tags/pre-freeswitch-cutover >/dev/null 2>&1 \
+            && ok "git tag pre-freeswitch-cutover" || bad "git tag pre-freeswitch-cutover missing"
+    else
+        [[ -s "$SNAP/app.tgz" ]] && ok "app.tgz in the snapshot" || bad "no git checkout and no app.tgz to roll the app back to"
+    fi
+fi
 
 echo "preflight: $FAILS failed"
 exit "$FAILS"

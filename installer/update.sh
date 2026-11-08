@@ -171,7 +171,7 @@ update_application() {
         log_info "Updating FreeSWITCH configuration..."
         fs_setup_dirs
         fs_install_config "$INSTALL_DIR"
-        fs_install_systemd_unit "$INSTALL_DIR"
+        fs_install_systemd_unit "$INSTALL_DIR" --no-enable
         fs_install_fail2ban "$INSTALL_DIR"
         systemctl reload fail2ban 2>/dev/null || true
         if fs_cli -x status >/dev/null 2>&1; then
@@ -273,8 +273,9 @@ SYSEOF
 
     # Ensure FreeSWITCH runs (start only: a restart would drop live calls)
     if [[ -f /etc/systemd/system/freeswitch.service ]]; then
-        systemctl enable freeswitch 2>/dev/null || true
-        if ! systemctl is-active --quiet freeswitch; then
+        # Only a FreeSWITCH that is meant to run (enabled): before a cutover the
+        # unit is installed but disabled, and starting it would fight Asterisk for 5060.
+        if systemctl is-enabled --quiet freeswitch && ! systemctl is-active --quiet freeswitch; then
             systemctl start freeswitch
             log_success "FreeSWITCH started"
         fi

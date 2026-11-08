@@ -174,12 +174,16 @@ EOF
     umask "$old_umask"   # the installer sourcing this keeps its own umask
 }
 
+# fs_install_systemd_unit <repo_root> [--no-enable]
+# --no-enable installs/refreshes the unit but leaves its enabled state alone: used
+# before a cutover (Asterisk still owns 5060, a reboot must not start FreeSWITCH)
+# and by update.sh.
 fs_install_systemd_unit() {
-    local repo_root="$1"
+    local repo_root="$1" mode="${2:-}"
     install -m 0644 "$repo_root/installer/templates/freeswitch.service.template" /etc/systemd/system/freeswitch.service
     if [[ -d /run/systemd/system ]]; then
         systemctl daemon-reload
-        systemctl enable freeswitch >/dev/null 2>&1
+        [[ "$mode" == --no-enable ]] || systemctl enable freeswitch >/dev/null 2>&1
     fi
 }
 

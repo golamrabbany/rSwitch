@@ -56,4 +56,9 @@ systemctl restart fail2ban
 for _ in $(seq 1 15); do fail2ban-client status freeswitch >/dev/null 2>&1 && break; sleep 1; done
 fail2ban-client status
 fail2ban-client status freeswitch >/dev/null
-echo "fail2ban: freeswitch jail active, Asterisk jails disabled"
+# Listed is not enough: under the systemd backend the jail watches nothing.
+if ! fail2ban-client get freeswitch logpath | grep -q /var/log/freeswitch/freeswitch.log; then
+    echo "fail2ban: the freeswitch jail is not reading /var/log/freeswitch/freeswitch.log" >&2
+    exit 1
+fi
+echo "fail2ban: freeswitch jail active and reading freeswitch.log, Asterisk jails disabled"

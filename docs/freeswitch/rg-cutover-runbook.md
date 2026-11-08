@@ -13,8 +13,9 @@ each. Timings are from that rehearsal unless marked as estimates.
 | Phase | Rehearsal |
 |---|---|
 | snapshot (6 `.deb`s saved, 11 MB with a small DB) | seconds; RG's `ps_*` dump is larger |
-| `systemctl enable --now freeswitch` → both Sofia profiles RUNNING | 8 s |
-| full `rollback.sh` (reinstall Asterisk from saved `.deb`s → Asterisk answering) | 15–17 s |
+| `systemctl enable --now freeswitch` → both Sofia profiles RUNNING | 8 s (plus up to 60 s if the engine is not answering yet: the unit waits for it) |
+| `rollback.sh` after the window (Asterisk masked, still installed) | 9 s |
+| `rollback.sh` after a purge (reinstall from the saved `.deb`s) | 18 s |
 
 > **SSH:** RG bans rapid repeated logins (fail2ban). Keep ONE session open for the
 > whole window (`tmux new -s cutover`), do not script many short logins.
@@ -51,10 +52,12 @@ bash -c '. installer/lib/freeswitch.sh && fs_check_supported_os && fs_install_bu
 /usr/local/freeswitch/bin/freeswitch -version     # expect: FreeSWITCH version: 1.10.12-release...
 ```
 
-**1.4 Stage FreeSWITCH config** (FreeSWITCH is NOT started; Asterisk still owns 5060).
+**1.4 Stage FreeSWITCH config** (not started and NOT enabled: Asterisk still owns
+5060, and a reboot before the window must not start FreeSWITCH).
 
 ```bash
-bash -c '. installer/lib/freeswitch.sh && fs_setup_dirs && fs_install_config /root/rswitch-master && fs_install_systemd_unit /root/rswitch-master'
+bash -c '. installer/lib/freeswitch.sh && fs_setup_dirs && fs_install_config /root/rswitch-master && fs_install_systemd_unit /root/rswitch-master --no-enable'
+systemctl is-enabled freeswitch      # expect: disabled
 ```
 
 **1.5 Snapshot Asterisk** (read-only; writes only the snapshot dir).
@@ -87,10 +90,11 @@ mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "UPDATE trunks SET from_d
 **1.8 Preflight.**
 
 ```bash
-/root/rswitch-master/installer/cutover/preflight.sh /var/www/rswitch; echo "failed=$?"
+/root/rswitch-master/installer/cutover/preflight.sh /var/www/rswitch /root/fs-cutover-snapshot; echo "failed=$?"
 ```
 
-Before the window, expect failures ONLY for the environment (section 3 of the
+With the snapshot dir it also checks what a rollback needs: checksums, the saved
+`.deb`s, the `pre-freeswitch-cutover` tag. Before the window, expect failures ONLY for the environment (section 3 of the
 output: keys written in 2.2) and kombu if the venv is not updated yet. Everything
 else must be `OK`; Asterisk on 5060 shows as `INFO`. After 2.2 the rehearsal
 printed, in full:
@@ -126,25 +130,30 @@ python-services/venv/bin/pip install -q -r python-services/requirements.txt
 ```bash
 FS_INTERNAL_IP=123.136.31.91 FS_EXTERNAL_IP=10.246.31.4 /var/www/rswitch/installer/cutover/write-env.sh /var/www/rswitch
 sudo -u www-data php artisan optimize:clear && sudo -u www-data php artisan config:cache
-/var/www/rswitch/installer/cutover/preflight.sh /var/www/rswitch; echo "failed=$?"    # expect failed=0
+/var/www/rswitch/installer/cutover/preflight.sh /var/www/rswitch /root/fs-cutover-snapshot; echo "failed=$?"    # expect failed=0
 ```
 
-**2.3 Stop Asterisk.** Note the time: the 20-min clock starts.
+**2.3 Stop Asterisk** (masked, NOT purged: rollback is then "start it again" —
+9 s in the rehearsal, no package manager. Purge only after section 5 passes).
+Note the time: the 20-min clock starts.
 
 ```bash
 date
-systemctl stop asterisk && systemctl disable asterisk
-apt-get purge -y 'asterisk*'
+systemctl stop asterisk && systemctl disable asterisk && systemctl mask asterisk
 ```
 
 **2.4 Engine and workers first** (the engine serves FreeSWITCH its directory, ACLs
 and call control, so it must be up before phones re-register).
 
 ```bash
-supervisorctl restart rswitch-api rswitch-celery rswitch-celery-beat
+supervisorctl restart all            # engine, Celery, and the PHP queue workers (new code)
+systemctl restart php8.3-fpm         # FPM workers pick up www-data's new freeswitch group
 supervisorctl status
 curl -s http://127.0.0.1:8001/api/health
 ```
+
+Without the FPM restart, saving a trunk in the web UI fails intermittently
+(EACCES on the gateway dir) depending on which worker takes the request.
 
 **2.4b Start FreeSWITCH.**
 
@@ -157,7 +166,8 @@ fs_cli -x 'sofia status'            # expect: internal + external RUNNING
 
 ```bash
 cd /var/www/rswitch && sudo -u www-data php artisan tinker --execute="app(App\Services\TrunkProvisioningService::class)->provisionAll();"
-fs_cli -x 'sofia status gateway'    # expect: trunk-both-4 ... REGED/NOREG, State UP after a qualify
+fs_cli -x 'sofia status gateway'    # expect: trunk-both-4 listed (NOREG). Gateways are written
+                                    # with ping=0, so no qualify runs: do not wait for a state change.
 ```
 
 Changing a Sofia *profile* parameter later needs `fs_cli -x 'sofia profile <name> restart'`
@@ -186,14 +196,15 @@ nginx -t && systemctl reload nginx
 
 All must hold:
 
-1. `fs_cli -x 'sofia status'` → 2 profiles RUNNING; `fs_cli -x 'sofia status gateway'` → `trunk-both-4` UP.
+1. `fs_cli -x 'sofia status'` → 2 profiles RUNNING; `fs_cli -x 'sofia status gateway'` → `trunk-both-4` listed.
 2. Phones re-registering, climbing towards the ~4,000 seen in `ps_contacts`:
    `fs_cli -x 'sofia status profile internal reg' | grep -c '^User:'`.
 3. One test call each way: a test SIP account → mobile, and the carrier → a test DID.
 4. Admin → Active Calls shows both while up.
 5. CDRs `ANSWERED` with billsec and `total_cost`:
    `mysql rswitch -e "SELECT id, call_flow, disposition, billsec, total_cost FROM call_records WHERE call_start >= NOW() - INTERVAL 15 MINUTE ORDER BY id DESC LIMIT 5"`.
-6. `fail2ban-client status freeswitch` → jail present.
+6. `fail2ban-client get freeswitch logpath` → lists `/var/log/freeswitch/freeswitch.log`
+   (a listed jail can still watch nothing under Ubuntu's systemd backend default).
 
 ## 4. No-go → roll back
 
@@ -202,11 +213,12 @@ All must hold:
 asterisk -rx 'pjsip show endpoints' | tail -3
 ```
 
-It stops at the first failed step and names it (`ROLLBACK STOPPED in step N`).
+After the window Asterisk is only masked, so rollback unmasks and restarts it
+(no reinstall). It stops at the first failed step and names it (`ROLLBACK STOPPED in step N`).
 It also refuses to finish with fail2ban down (that would leave sshd unprotected):
 the purge deletes `/var/log/asterisk`, so it recreates the Asterisk jails' log
-files before restarting fail2ban. It reinstalls the exact Asterisk
-packages (from the `.deb`s saved in the snapshot), restores `/etc/asterisk`,
+files before restarting fail2ban. Only if Asterisk was purged does it reinstall the exact packages (from the
+`.deb`s saved in the snapshot). It restores `/etc/asterisk`,
 ODBC, fail2ban and the `ps_*` tables, both `.env` files and the tagged app, then
 starts Asterisk and the workers. The `trunks.from_domain` column stays (old code
 ignores it). SIP accounts created or changed during the window need **Re-sync**
@@ -222,11 +234,24 @@ from the admin page.
       --from "YYYY-MM-DD 00:00:00" --to "YYYY-MM-DD 00:00:00" --trunk 4 [--offset -70]
   ```
 
-  Pass: `share_plus_one ≥ 0.85` (Asterisk era: 89 % of calls billed exactly
-  billsec + 1). Otherwise `billing/cost_basis.py`'s +1 needs re-tuning — a
+  Pass: `match_rate ≥ 0.9` (most of our answered calls are in the carrier's file —
+  otherwise the window, the CSV columns or the time basis is wrong; say whether the
+  carrier's `start` is seizure or answer time) **and** `share_plus_one ≥ 0.85`
+  (Asterisk era: 89 % of calls billed exactly billsec + 1). MNP-routed numbers
+  match on the form the carrier sees. Otherwise `billing/cost_basis.py`'s +1 needs re-tuning — a
   decision, not something to change in the window.
 - Call Quality report: MES is now FreeSWITCH's quality %; jitter/RTT columns stay NULL.
-- Keep `/root/fs-cutover-snapshot` until the reconciliation passes.
+- Ops scripts (backup, monitor, status, disk-guard, logrotate) still describe
+  Asterisk; replace them, then check the backup now saves FreeSWITCH:
+
+  ```bash
+  /var/www/rswitch/installer/cutover/install-ops.sh /var/www/rswitch
+  rswitch-backup.sh && ls -l /var/backups/rswitch/freeswitch_*.tar.gz | tail -1
+  ```
+
+- Once the reconciliation has passed for 3 days, remove Asterisk for good:
+  `apt-get purge -y 'asterisk*'`. Keep `/root/fs-cutover-snapshot` (with its
+  `.deb`s, rollback still works after the purge: 18 s in the rehearsal).
 - Review the deferred minors from Plans 1–3.
 
 ## Not yet done on RG
