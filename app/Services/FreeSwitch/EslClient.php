@@ -51,6 +51,26 @@ class EslClient
         }
     }
 
+    /**
+     * Parse an ESL header block. Values are percent-encoded: decode with
+     * rawurldecode, NOT urldecode, which would turn the '+' of "+OK" into a space.
+     *
+     * @return array<string,string>
+     */
+    public static function parseHeaders(string $block): array
+    {
+        $headers = [];
+        foreach (preg_split('/\r?\n/', $block) as $line) {
+            if ($line === '' || ! str_contains($line, ':')) {
+                continue;
+            }
+            [$key, $value] = explode(':', $line, 2);
+            $headers[trim($key)] = rawurldecode(trim($value));
+        }
+
+        return $headers;
+    }
+
     private function send($socket, string $line): void
     {
         fwrite($socket, $line."\n\n");
@@ -59,15 +79,14 @@ class EslClient
     /** @return array{headers: array<string,string>, body: string} */
     private function read($socket): array
     {
-        $headers = [];
+        $block = '';
         while (($line = fgets($socket)) !== false) {
-            $line = rtrim($line, "\r\n");
-            if ($line === '') {
+            if (rtrim($line, "\r\n") === '') {
                 break;
             }
-            [$key, $value] = array_pad(explode(':', $line, 2), 2, '');
-            $headers[trim($key)] = urldecode(trim($value));
+            $block .= $line;
         }
+        $headers = self::parseHeaders($block);
         if (stream_get_meta_data($socket)['timed_out']) {
             throw new RuntimeException('ESL read timed out');
         }
