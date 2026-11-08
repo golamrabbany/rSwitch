@@ -8,7 +8,7 @@ SIP-to-SIP forwarding doesn't need a separate CDR.
 Channel variables expected:
   FORWARD_FROM     — original SIP account username
   FORWARD_DEST     — forward destination number
-  FORWARD_DIAL_STRING — PJSIP dial string (already built by inbound handler)
+  FORWARD_DIAL_STRING — dial string (already built by inbound handler)
   FORWARD_SIP_ID   — SIP account ID of the forwarder
   FORWARD_USER_ID  — user ID who owns the SIP account
   FORWARD_RESELLER_ID — reseller ID
@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from call_control.agi_protocol import AgiConnection
+from call_control.dialstring import trunk_id as dialstring_trunk_id
 
 logger = logging.getLogger(__name__)
 
@@ -83,12 +84,8 @@ class ForwardCallHandler:
                     await agi.set_variable("FORWARD_DIAL_STRING", "")  # Clear to prevent dial
                     return
 
-        # Extract trunk ID from dial string: PJSIP/number@trunk-both-{id}
-        trunk_id = None
-        import re
-        trunk_match = re.search(r"trunk-(?:outgoing|both|incoming)-(\d+)", dial_string)
-        if trunk_match:
-            trunk_id = int(trunk_match.group(1))
+        # Trunk the forwarded leg goes out through (None when forwarding to a SIP account).
+        trunk_id = dialstring_trunk_id(dial_string)
 
         # Create CDR for the forwarded outbound leg
         cdr_uuid = str(uuid.uuid4())

@@ -21,7 +21,6 @@ Flow:
 import json
 import logging
 import os
-import re
 import time
 import uuid
 from datetime import datetime
@@ -33,6 +32,7 @@ from sqlalchemy import text, func
 from sqlalchemy.orm import Session
 
 from call_control.agi_protocol import AgiConnection
+from call_control.dialstring import sip_user, trunk
 from billing.number_format import (
     normalize_bd_msisdn,
     apply_bd_mnp,
@@ -43,6 +43,13 @@ logger = logging.getLogger(__name__)
 
 # Module-level Redis connection pool — reused across all calls (no TCP per call)
 _redis_pool = None
+
+
+def _ip_allowed(src_ip: str, allowed_ips) -> bool:
+    """True when src_ip is one of the comma-separated allowed_ips."""
+    if not src_ip or not allowed_ips:
+        return False
+    return src_ip in {ip.strip() for ip in str(allowed_ips).split(",") if ip.strip()}
 
 
 def _weighted_select(routes):
@@ -159,22 +166,20 @@ class OutboundCallHandler:
 
         await agi.verbose(f"rSwitch: Outbound {caller_id} -> {extension} (IP:{src_ip})")
 
-        # 1. Extract SIP account username from PJSIP channel
-        # Format: PJSIP/username-uniqueid
-        match = re.match(r"PJSIP/([^-]+)", channel)
-        if not match:
+        # 1. Which SIP account placed the call (the switch's auth identity:
+        # FreeSWITCH digest user / ACL token, or the PJSIP channel name on Asterisk).
+        username = agi.get_sip_username()
+        if not username:
             await agi.verbose("rSwitch: Cannot extract SIP account from channel")
             await agi.set_variable("ROUTE_ACTION", "REJECT")
             return
-
-        username = match.group(1)
 
         # 2. Look up SIP account and user
         row = session.execute(
             text("""
                 SELECT s.id, s.user_id, s.username, s.caller_id_name, s.caller_id_number,
                        s.random_caller_id, s.max_channels, s.allow_p2p, s.allow_recording,
-                       s.status as sip_status,
+                       s.status as sip_status, s.auth_type, s.allowed_ips,
                        u.id as uid, u.name, u.role, u.parent_id, u.status as user_status,
                        u.billing_type, u.balance, u.credit_limit, u.rate_group_id,
                        u.min_balance_for_calls, u.daily_spend_limit, u.daily_call_limit,
@@ -195,6 +200,17 @@ class OutboundCallHandler:
         if row.sip_status != "active" or row.user_status != "active":
             await agi.verbose(f"rSwitch: Account/user suspended")
             await self._reject(agi, session, "ACCOUNT_SUSPENDED",
+                               caller=caller_id, callee=extension, src_ip=src_ip,
+                               user_agent=user_agent, sip_id=row.id,
+                               user_id=row.uid, reseller_id=row.parent_id)
+            return
+
+        # 2a. "both" auth = password AND source IP. Asterisk enforced the IP half
+        # itself (identify_by=ip); FreeSWITCH only checks the password, so the IP
+        # half is enforced here.
+        if row.auth_type == "both" and not _ip_allowed(src_ip, row.allowed_ips):
+            await agi.verbose(f"rSwitch: {username} called from {src_ip}, not in allowed_ips")
+            await self._reject(agi, session, "IP_NOT_ALLOWED",
                                caller=caller_id, callee=extension, src_ip=src_ip,
                                user_agent=user_agent, sip_id=row.id,
                                user_id=row.uid, reseller_id=row.parent_id)
@@ -519,7 +535,7 @@ class OutboundCallHandler:
                 session.commit()
 
                 await agi.set_variable("ROUTE_ACTION", "DIAL_INTERNAL")
-                await agi.set_variable("ROUTE_DIAL_STRING", f"PJSIP/{extension}")
+                await agi.set_variable("ROUTE_DIAL_STRING", sip_user(extension))
                 await agi.set_variable("ROUTE_DIAL_TIMEOUT", "60")
                 await agi.set_variable("ROUTE_CLI_NAME", row.caller_id_name or username)
                 await agi.set_variable("ROUTE_CLI_NUM", row.caller_id_number or caller_id)
@@ -724,7 +740,7 @@ class OutboundCallHandler:
 
         # 9. Build dial string
         trunk_endpoint = f"trunk-{primary.trunk_direction}-{primary.tid}"
-        dial_string = f"PJSIP/{dial_number}@{trunk_endpoint}"
+        dial_string = trunk(dial_number, trunk_endpoint)
 
         # Failover trunk (next best from remaining, excluding primary trunk)
         failover_string = ""
@@ -740,7 +756,7 @@ class OutboundCallHandler:
             if failover.tech_prefix:
                 fo_number = failover.tech_prefix + fo_number
             fo_endpoint = f"trunk-{failover.trunk_direction}-{failover.tid}"
-            failover_string = f"PJSIP/{fo_number}@{fo_endpoint}"
+            failover_string = trunk(fo_number, fo_endpoint)
 
         # 10. Determine CLI
         cli_name = row.caller_id_name or username
