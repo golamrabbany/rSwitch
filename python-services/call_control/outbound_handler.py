@@ -839,6 +839,8 @@ class OutboundCallHandler:
                 "billing_type": row.billing_type,
                 "rate_per_minute": float(rate_per_minute),
                 "channel": channel,
+                # FreeSWITCH UUID: what credit control and reseller blocks hang up by.
+                "uuid": agi.get_unique_id(),
                 "start_time": time.time(),
             }))
         except Exception as e:

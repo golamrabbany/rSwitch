@@ -205,6 +205,19 @@ check 10 "CDR finalised after engine restart" "1" "$ended"
 check 10 "answered" "ANSWERED" "$disp"
 check 10 "full talk time billed" "1" "$([ "${billsec:-0}" -ge 28 ] && echo 1 || echo 0)" "billsec=$billsec"
 
+# --- 11. blocked reseller: the running call is hung up over ESL -----------------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 30000 &
+PHONE_PID=$!
+sleep 7   # ring 2 s + ~5 s talk
+summary=$(dc exec -T python-worker python -c "from billing.tasks import hangup_reseller_calls; import json; print(json.dumps(hangup_reseller_calls($RESELLER_ID)))" 2>/dev/null | tail -n 1)
+for _ in $(seq 1 12); do [ "$(latest "call_end IS NOT NULL")" = "1" ] && break; sleep 0.5; done
+IFS=$'\t' read -r ended billsec <<<"$(latest "call_end IS NOT NULL, billsec")"
+check 11 "task reports one call hung up" "1" "$(jq_py "$summary" "d.get('hung_up')")"
+check 11 "call ended within 6 s" "1" "$ended"
+check 11 "billed up to the kill" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 7 ] && echo 1 || echo 0)" "billsec=$billsec"
+wait "$PHONE_PID" 2>/dev/null
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"

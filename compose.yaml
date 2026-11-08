@@ -145,6 +145,9 @@ services:
         command: 'celery -A celery_app worker -l info -Q billing,monitoring -c 4'
         environment:
             PYTHONPATH: /app
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
             DATABASE_URL: 'mysql+pymysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             REDIS_URL: 'redis://redis:6379/0'
             LOG_LEVEL: info
@@ -165,6 +168,9 @@ services:
         command: 'celery -A celery_app beat -l info'
         environment:
             PYTHONPATH: /app
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
             REDIS_URL: 'redis://redis:6379/0'
             LOG_LEVEL: info
         volumes:

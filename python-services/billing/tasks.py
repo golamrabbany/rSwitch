@@ -22,9 +22,8 @@ from shared.database import get_session
 from shared.models.call_record import CallRecord
 from billing.rating import RatingService
 from billing.balance import BalanceService
-import os
-import socket
 from billing.exceptions import RateNotFoundException, InsufficientBalanceException
+from shared.esl_api import call_uuid, kill_calls
 
 logger = logging.getLogger(__name__)
 
@@ -226,12 +225,12 @@ def hangup_reseller_calls(reseller_id: int) -> dict:
     1. Redis SCAN — find active_call keys with matching reseller_id (non-blocking)
     2. DB fallback — query call_records for in_progress CDRs (catches any missed)
 
-    Uses ONE AMI connection for all hangups (not one per channel).
+    Uses ONE ESL connection for all hangups (uuid_kill by FreeSWITCH UUID).
     """
     settings = get_settings()
     r = redis_lib.from_url(settings.redis_url)
 
-    channels_to_hangup = []
+    uuids_to_kill = []
     redis_keys_to_clean = []
 
     # ── Pass 1: Redis SCAN (non-blocking, unlike KEYS) ──
@@ -246,9 +245,9 @@ def hangup_reseller_calls(reseller_id: int) -> dict:
                 continue
 
             if call.get("reseller_id") == reseller_id:
-                channel = call.get("channel")
-                if channel:
-                    channels_to_hangup.append(channel)
+                fs_uuid = call_uuid(call, f"hangup_reseller_calls({reseller_id})")
+                if fs_uuid:
+                    uuids_to_kill.append(fs_uuid)
                     redis_keys_to_clean.append(key)
     except Exception as e:
         logger.error(f"hangup_reseller_calls: Redis scan failed: {e}")
@@ -264,15 +263,15 @@ def hangup_reseller_calls(reseller_id: int) -> dict:
                 {"rid": reseller_id},
             ).fetchall()
 
-            found_channels = set(channels_to_hangup)
+            found = set(uuids_to_kill)
             for (uuid_val,) in active_cdrs:
                 data = r.get(f"rswitch:active_call:{uuid_val}")
                 if data:
                     try:
                         call = json.loads(data)
-                        channel = call.get("channel")
-                        if channel and channel not in found_channels:
-                            channels_to_hangup.append(channel)
+                        fs_uuid = call_uuid(call, f"hangup_reseller_calls({reseller_id})")
+                        if fs_uuid and fs_uuid not in found:
+                            uuids_to_kill.append(fs_uuid)
                             redis_keys_to_clean.append(
                                 f"rswitch:active_call:{uuid_val}"
                             )
@@ -281,11 +280,11 @@ def hangup_reseller_calls(reseller_id: int) -> dict:
     except Exception as e:
         logger.error(f"hangup_reseller_calls: DB query failed: {e}")
 
-    if not channels_to_hangup:
+    if not uuids_to_kill:
         return {"reseller_id": reseller_id, "hung_up": 0, "total_found": 0}
 
-    # ── Batch hangup: ONE AMI connection for all channels ──
-    hung_up = _batch_hangup_channels(channels_to_hangup)
+    # ── One ESL connection for all hangups ──
+    hung_up = kill_calls(uuids_to_kill)
 
     # Clean up Redis keys
     for key in redis_keys_to_clean:
@@ -297,56 +296,11 @@ def hangup_reseller_calls(reseller_id: int) -> dict:
     summary = {
         "reseller_id": reseller_id,
         "hung_up": hung_up,
-        "total_found": len(channels_to_hangup),
+        "total_found": len(uuids_to_kill),
     }
 
     logger.info(f"hangup_reseller_calls completed: {summary}")
     return summary
-
-
-def _batch_hangup_channels(channels: list[str]) -> int:
-    """
-    Hangup multiple channels using ONE AMI connection.
-    Opens socket once, authenticates once, sends all hangups, closes once.
-    10ms spacing between commands to avoid AMI flood.
-    """
-    host = os.environ.get("AMI_HOST", "127.0.0.1")
-    port = int(os.environ.get("AMI_PORT", "5038"))
-    user = os.environ.get("AMI_USER", "laravel")
-    secret = os.environ.get("AMI_SECRET", "")
-
-    hung_up = 0
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(10)
-
-    try:
-        s.connect((host, port))
-        s.recv(1024)  # AMI banner
-
-        # Login once
-        s.send(f"Action: Login\r\nUsername: {user}\r\nSecret: {secret}\r\n\r\n".encode())
-        s.recv(4096)
-
-        # Send all hangups on same connection
-        for channel in channels:
-            try:
-                s.send(f"Action: Hangup\r\nChannel: {channel}\r\nCause: 0\r\n\r\n".encode())
-                s.recv(4096)
-                hung_up += 1
-                logger.info(f"AMI hangup: {channel}")
-            except Exception as e:
-                logger.error(f"AMI hangup failed for {channel}: {e}")
-
-            time.sleep(0.01)  # 10ms spacing
-
-        # Logoff once
-        s.send(b"Action: Logoff\r\n\r\n")
-    except Exception as e:
-        logger.error(f"AMI batch hangup connection failed: {e}")
-    finally:
-        s.close()
-
-    return hung_up
 
 
 @shared_task(name="billing.tasks.daily_call_summary")
