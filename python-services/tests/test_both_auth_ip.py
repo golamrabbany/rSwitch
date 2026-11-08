@@ -20,3 +20,9 @@ def test_empty_list_or_ip_rejected():
     assert not _ip_allowed("1.2.3.4", "")
     assert not _ip_allowed("1.2.3.4", None)
     assert not _ip_allowed("", "1.2.3.4")
+
+
+def test_ip_rule_applies_to_ip_and_both_but_not_password():
+    from call_control.outbound_handler import _needs_ip_check
+    assert _needs_ip_check("ip") and _needs_ip_check("both")
+    assert not _needs_ip_check("password")

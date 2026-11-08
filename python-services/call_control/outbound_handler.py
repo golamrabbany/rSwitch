@@ -45,6 +45,10 @@ logger = logging.getLogger(__name__)
 _redis_pool = None
 
 
+def _needs_ip_check(auth_type: str) -> bool:
+    return auth_type in ("ip", "both")
+
+
 def _ip_allowed(src_ip: str, allowed_ips) -> bool:
     """True when src_ip is one of the comma-separated allowed_ips."""
     if not src_ip or not allowed_ips:
@@ -205,10 +209,10 @@ class OutboundCallHandler:
                                user_id=row.uid, reseller_id=row.parent_id)
             return
 
-        # 2a. "both" auth = password AND source IP. Asterisk enforced the IP half
-        # itself (identify_by=ip); FreeSWITCH only checks the password, so the IP
-        # half is enforced here.
-        if row.auth_type == "both" and not _ip_allowed(src_ip, row.allowed_ips):
+        # 2a. Source IP for "ip" and "both" accounts. Asterisk enforced it itself
+        # (identify_by=ip); FreeSWITCH checks "both" by password only, and "ip"
+        # via the sip_ips ACL -- re-checked here as a second layer.
+        if _needs_ip_check(row.auth_type) and not _ip_allowed(src_ip, row.allowed_ips):
             await agi.verbose(f"rSwitch: {username} called from {src_ip}, not in allowed_ips")
             await self._reject(agi, session, "IP_NOT_ALLOWED",
                                caller=caller_id, callee=extension, src_ip=src_ip,

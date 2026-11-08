@@ -17,6 +17,7 @@ import base64
 import hmac
 import ipaddress
 import logging
+import secrets
 from typing import Optional
 from xml.sax.saxutils import quoteattr
 
@@ -85,14 +86,25 @@ def _variable(name: str, value: str) -> str:
     return f"<variable name={quoteattr(name)} value={quoteattr(value)}/>"
 
 
+def _servable(row: dict) -> bool:
+    """Only entries that cannot pass digest auth without a real secret."""
+    if row.get("auth_type") in ("password", "both"):
+        return bool(row.get("password"))
+    if row.get("auth_type") == "ip":
+        return bool(_ips(row.get("allowed_ips")))
+    return False
+
+
 def _user_xml(row: dict) -> str:
     params = []
     if row["auth_type"] in ("password", "both"):
-        params.append(_param("password", row["password"] or ""))
+        params.append(_param("password", row["password"]))
     if row["auth_type"] == "ip":
-        cidrs = [f"{ip}/32" for ip in _ips(row.get("allowed_ips"))]
-        if cidrs:
-            params.append(_param("cidr", ",".join(cidrs)))
+        # IP accounts are identified only by the sip_ips ACL (cidr below). They
+        # still get a password -- random, never stored, never shown -- so a digest
+        # challenge can never be answered for them.
+        params.append(_param("password", secrets.token_urlsafe(32)))
+        params.append(_param("cidr", ",".join(f"{ip}/32" for ip in _ips(row.get("allowed_ips")))))
     variables = [
         _variable("user_context", "from-internal"),
         _variable("rswitch_sip_id", str(row["id"])),
@@ -149,12 +161,12 @@ def handle_xml_request(form: dict, auth_header: str, session, secret: str,
         if form.get("purpose") == "network-list":
             rows = [dict(r._mapping) if hasattr(r, "_mapping") else r
                     for r in session.execute(_IP_USERS_SQL).fetchall()]
-            return 200, _directory(domain, "".join(_user_xml(r) for r in rows))
+            return 200, _directory(domain, "".join(_user_xml(r) for r in rows if _servable(r)))
         username = form.get("user", "")
         if not username:
             return 200, NOT_FOUND
         row: Optional[dict] = session.execute(_USER_SQL, {"username": username}).mappings().first()
-        if not row:
+        if not row or not _servable(dict(row)):
             return 200, NOT_FOUND
         return 200, render_user(dict(row), domain)
 

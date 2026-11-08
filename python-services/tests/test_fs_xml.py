@@ -44,10 +44,10 @@ def test_password_user_has_password_and_context():
     assert doc.getElementsByTagName("domain")[0].getAttribute("name") == "rswitch.local"
 
 
-def test_ip_user_has_cidr_no_password():
+def test_ip_user_has_cidr_and_never_the_stored_password():
     doc = parse(render_user(account(auth_type="ip", allowed_ips="1.2.3.4, 5.6.7.8"), "rswitch.local"))
     p = params(doc)
-    assert "password" not in p
+    assert p["password"] != "s3cret"   # a random one; see test_ip_user_gets_an_unguessable_password
     cidrs = [x.getAttribute("value") for x in doc.getElementsByTagName("param")
              if x.getAttribute("name") == "cidr"]
     assert cidrs == ["1.2.3.4/32,5.6.7.8/32"]
@@ -163,3 +163,30 @@ def test_unknown_section_not_found():
     status, body = handle_xml_request({"section": "configuration", "key_value": "sofia.conf"},
                                       basic("right"), StubSession(), "right", "rswitch.local")
     assert (status, body) == (200, NOT_FOUND)
+
+
+# --- no user entry may pass digest auth without a secret -----------------------
+
+def test_ip_user_gets_an_unguessable_password():
+    a = params(parse(render_user(account(auth_type="ip", allowed_ips="1.2.3.4", password=""), "d")))
+    b = params(parse(render_user(account(auth_type="ip", allowed_ips="1.2.3.4", password=""), "d")))
+    assert len(a["password"]) >= 32
+    assert a["password"] != b["password"]
+
+
+def test_password_account_with_empty_password_is_not_served():
+    status, body = handle_xml_request({"section": "directory", "user": "1001"}, basic("right"),
+                                      StubSession(account(password="")), "right", "rswitch.local")
+    assert body == NOT_FOUND
+
+
+def test_unknown_auth_type_is_not_served():
+    status, body = handle_xml_request({"section": "directory", "user": "1001"}, basic("right"),
+                                      StubSession(account(auth_type="weird")), "right", "rswitch.local")
+    assert body == NOT_FOUND
+
+
+def test_ip_account_without_any_valid_ip_is_not_served():
+    status, body = handle_xml_request({"section": "directory", "user": "1001"}, basic("right"),
+                                      StubSession(account(auth_type="ip", allowed_ips="")), "right", "rswitch.local")
+    assert body == NOT_FOUND
