@@ -141,28 +141,8 @@ def process_broadcast(broadcast_id):
                 session.commit()
                 continue
 
-            # Apply dial manipulation
-            dial_number = _apply_manipulation(number.phone_number, trunk)
-            endpoint, trunk_id = _trunk_target(trunk)
-            dial_string = gateway_dial_string(dial_number, endpoint)
-
-            # Originate (carries trunk + reseller ids for billing)
-            if not _originate(esl, number, broadcast, dial_string, trunk_id, reseller_id):
-                session.execute(text("""
-                    UPDATE broadcast_numbers SET status = 'failed',
-                    error_reason = 'Switch refused the call', updated_at = NOW()
-                    WHERE id = :id
-                """), {"id": number.id})
-                session.commit()
+            if not _dial_number(session, esl, number, broadcast, trunk, reseller_id):
                 continue
-
-            # Mark as queued
-            session.execute(text("""
-                UPDATE broadcast_numbers SET status = 'queued',
-                last_attempt_at = NOW(), updated_at = NOW()
-                WHERE id = :id
-            """), {"id": number.id})
-            session.commit()
 
             time.sleep(0.3)  # pace originates, as with .call files
 
@@ -189,6 +169,40 @@ def process_broadcast(broadcast_id):
             pass
     finally:
         session.close()
+
+
+def _dial_number(session, esl, number, broadcast, route, reseller_id) -> bool:
+    """Originate one number and mark it queued. On a refusal, mark just this
+    number failed (never the whole broadcast) and return False."""
+    from call_control.dialstring import UnsafeDialTarget
+    dial_number = _apply_manipulation(number.phone_number, route)
+    endpoint, trunk_id = _trunk_target(route)
+    try:
+        dial_string = gateway_dial_string(dial_number, endpoint)
+        accepted = _originate(esl, number, broadcast, dial_string, trunk_id, reseller_id)
+        reason = "Switch refused the call"
+    except UnsafeDialTarget as e:
+        logger.warning(f"Broadcast {broadcast.id}: number {number.id} not dialable: {e}")
+        accepted, reason = False, "Invalid number"
+    if not accepted:
+        session.execute(text("""
+            UPDATE broadcast_numbers SET status = 'failed',
+            error_reason = :reason, updated_at = NOW()
+            WHERE id = :id
+        """), {"id": number.id, "reason": reason})
+        session.execute(text("""
+            UPDATE broadcasts SET failed_count = failed_count + 1,
+            dialed_count = dialed_count + 1 WHERE id = :bid
+        """), {"bid": broadcast.id})
+        session.commit()
+        return False
+    session.execute(text("""
+        UPDATE broadcast_numbers SET status = 'queued',
+        last_attempt_at = NOW(), updated_at = NOW()
+        WHERE id = :id
+    """), {"id": number.id})
+    session.commit()
+    return True
 
 
 def _trunk_target(route) -> tuple[str, int]:

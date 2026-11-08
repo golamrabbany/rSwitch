@@ -4,7 +4,8 @@ Before the cutover the carrier billed exactly our billsec + 1 s on 89 % of calls
 Asterisk truncates talk time down, the carrier rounds up, and cost_basis.py adds
 the +1 (commit e4583ed). After the cutover the same must hold for FreeSWITCH:
 
-    PASS  share_plus_one >= 0.85   (the +1 calibration still fits)
+    PASS  match_rate >= 0.9        (most of our answered calls are in the carrier's file)
+          and share_plus_one >= 0.85 (the +1 calibration still fits)
     else  cost_basis.py's +1 needs re-tuning -- a decision for a person, not this tool.
 
 Usage (on the server, from python-services/ with the venv):
@@ -34,9 +35,18 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from billing.number_format import normalize_bd_msisdn  # noqa: E402
+from billing.number_format import apply_bd_mnp, normalize_bd_msisdn  # noqa: E402
 
 PASS_SHARE = 0.85
+# The share only means something when most of our answered calls were found in
+# the carrier's file; below this the run proves nothing (wrong window, format, MNP).
+PASS_MATCH_RATE = 0.9
+
+
+def _key(number: str) -> str:
+    """Matching key: the MNP dialing form for BD mobiles (what the carrier sees
+    on an MNP route, e.g. 880711714101351), the normalised number otherwise."""
+    return apply_bd_mnp(normalize_bd_msisdn(number or ""))
 _TS = "%Y-%m-%d %H:%M:%S"
 
 
@@ -80,11 +90,11 @@ def match_calls(ours: list[OurCall], theirs: list[CarrierCall], tolerance_s: int
     shift = timedelta(seconds=offset_s)
     by_callee: dict[str, list[int]] = {}
     for j, c in enumerate(theirs):
-        by_callee.setdefault(normalize_bd_msisdn(c.callee), []).append(j)
+        by_callee.setdefault(_key(c.callee), []).append(j)
 
     candidates = []  # (gap seconds, our index, their index)
     for i, o in enumerate(ours):
-        for j in by_callee.get(normalize_bd_msisdn(o.callee), []):
+        for j in by_callee.get(_key(o.callee), []):
             gap = abs(((theirs[j].start - shift) - o.start).total_seconds())
             if gap <= tolerance_s:
                 candidates.append((gap, i, j))
@@ -105,15 +115,22 @@ def summarise(pairs: list[Pair]) -> dict:
     both = [p for p in pairs if p.ours and p.theirs]
     diffs = Counter(p.theirs.billsec - p.ours.billsec for p in both)
     plus_one = diffs.get(1, 0) / len(both) if both else 0.0
+    only_ours = sum(1 for p in pairs if p.ours and not p.theirs)
     return {
         "matched": len(both),
-        "only_ours": sum(1 for p in pairs if p.ours and not p.theirs),
+        "match_rate": round(len(both) / (len(both) + only_ours), 4) if both or only_ours else 0.0,
+        "only_ours": only_ours,
         "only_carrier": sum(1 for p in pairs if p.theirs and not p.ours),
         "diff_histogram": {str(d): n for d, n in sorted(diffs.items())},
         "share_plus_one": round(plus_one, 4),
         "minutes_ours": round(sum(p.ours.billsec for p in pairs if p.ours) / 60, 2),
         "minutes_carrier": round(sum(p.theirs.billsec for p in pairs if p.theirs) / 60, 2),
     }
+
+
+def verdict(summary: dict) -> bool:
+    """PASS: most of our calls were found, and they bill at our billsec + 1 s."""
+    return summary["match_rate"] >= PASS_MATCH_RATE and summary["share_plus_one"] >= PASS_SHARE
 
 
 def load_our_calls(start: datetime, end: datetime, trunk_id: Optional[int]) -> list[OurCall]:
@@ -149,8 +166,8 @@ def main(argv=None) -> int:
     theirs = [c for c in load_carrier_csv(args.carrier) if start <= c.start - shift < end and c.billsec > 0]
     summary = summarise(match_calls(load_our_calls(start, end, args.trunk), theirs,
                                     tolerance_s=args.tolerance, offset_s=args.offset))
-    summary["pass_rule"] = f"share_plus_one >= {PASS_SHARE}"
-    summary["pass"] = summary["share_plus_one"] >= PASS_SHARE
+    summary["pass_rule"] = f"match_rate >= {PASS_MATCH_RATE} and share_plus_one >= {PASS_SHARE}"
+    summary["pass"] = verdict(summary)
     print(json.dumps(summary, indent=2))
     return 0 if summary["pass"] else 1
 

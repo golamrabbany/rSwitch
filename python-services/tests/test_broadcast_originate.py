@@ -32,7 +32,7 @@ def test_originate_command_carries_ids_not_json():
         "originate {rswitch_script=broadcast_call,BROADCAST_ID=9,BROADCAST_NUMBER_ID=3,"
         "BROADCAST_TYPE=simple,BROADCAST_CALLEE=01714101351,RSWITCH_USER_ID=42,"
         "RSWITCH_SIP_ACCOUNT_ID=7,RSWITCH_OUTGOING_TRUNK_ID=4,RSWITCH_RESELLER_ID=5,"
-        "originate_timeout=30,originate_retries=0,originate_retry_sleep_ms=300000,"
+        "originate_timeout=30,originate_retries=1,originate_retry_sleep_ms=300000,"
         "origination_caller_id_number=0960}"
         "sofia/gateway/trunk-both-4/8801714101351 &socket(127.0.0.1:8084 async full)"
     )
@@ -56,7 +56,9 @@ def test_retries_and_timeout_mapped():
     cmd = build_originate_command(NUMBER, broadcast(retry_attempts=2, ring_timeout=25, retry_delay=60),
                                   "sofia/gateway/trunk-both-4/1", outgoing_trunk_id=4, reseller_id=None,
                                   engine_esl_addr="e:1")
-    assert "originate_timeout=25,originate_retries=2,originate_retry_sleep_ms=60000" in cmd
+    # Asterisk's MaxRetries=2 meant 3 dials; FreeSWITCH's originate_retries is
+    # the TOTAL number of tries (1-100; 0 is ignored), so it is retries + 1.
+    assert "originate_timeout=25,originate_retries=3,originate_retry_sleep_ms=60000" in cmd
 
 
 def test_missing_caller_id_uses_the_old_default():

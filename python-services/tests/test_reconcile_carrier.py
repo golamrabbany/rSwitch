@@ -86,3 +86,20 @@ def test_unmatched_reported_both_sides():
     s = summarise(pairs)
     assert (s["matched"], s["only_ours"], s["only_carrier"]) == (0, 1, 1)
     assert s["share_plus_one"] == 0.0
+
+
+def test_mnp_routed_carrier_number_matches_ours():
+    # On RG's trunk the carrier sees the MNP form (880 + route code + national).
+    pairs = match_calls([ours("01714101351", 100, 30)], [theirs("880711714101351", 100, 31)])
+    assert summarise(pairs)["matched"] == 1
+
+
+def test_pass_needs_most_of_our_calls_matched():
+    from scripts.reconcile_carrier import verdict
+    # One perfect +1 pair out of ten of our calls: the share is meaningless.
+    our_calls = [ours(f"88017110000{i:02d}", 100 + i * 60, 30, cid=i) for i in range(10)]
+    s = summarise(match_calls(our_calls, [theirs("8801711000000", 100, 31)]))
+    assert s["share_plus_one"] == 1.0 and s["match_rate"] == 0.1
+    assert verdict(s) is False
+    good = summarise(match_calls(our_calls, [theirs(c.callee, (c.start - T0).seconds, 31) for c in our_calls]))
+    assert good["match_rate"] == 1.0 and verdict(good) is True

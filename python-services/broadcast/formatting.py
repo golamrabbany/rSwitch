@@ -97,7 +97,7 @@ def build_originate_command(
         ("RSWITCH_RESELLER_ID", "" if reseller_id is None else reseller_id),
         # Asterisk .call: WaitTime / MaxRetries / RetryTime
         ("originate_timeout", broadcast.ring_timeout or 30),
-        ("originate_retries", broadcast.retry_attempts or 0),
+        ("originate_retries", (broadcast.retry_attempts or 0) + 1),  # total tries; .call MaxRetries was extra tries
         ("originate_retry_sleep_ms", (broadcast.retry_delay or 60) * 1000),
         ("origination_caller_id_number", broadcast.caller_id_number or "0000"),
     ]

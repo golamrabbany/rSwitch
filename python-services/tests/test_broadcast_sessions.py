@@ -82,3 +82,43 @@ def test_wait_for_completion_sees_numbers_finish(monkeypatch):
     monkeypatch.setattr(tasks.time, "sleep", fake_sleep)
     tasks._wait_for_completion(s, broadcast_id=9, timeout=30)
     assert len(sleeps) == 1         # saw the change on the next poll, not after 10 minutes
+
+
+class RecordingSession:
+    def __init__(self):
+        self.sql = []
+        self.commits = 0
+
+    def execute(self, stmt, params=None):
+        self.sql.append((" ".join(str(stmt).split()), params or {}))
+
+    def commit(self):
+        self.commits += 1
+
+
+def test_one_unsafe_number_fails_only_that_number(monkeypatch):
+    # A number the dial-string guard refuses used to escape to the task's outer
+    # except, which marked the WHOLE broadcast failed with the rest still pending.
+    from types import SimpleNamespace
+    s = RecordingSession()
+    number = SimpleNamespace(id=11, phone_number="880+1714101351")
+    route = SimpleNamespace(remove_prefix=None, add_prefix=None, direction="both", tid=4)
+    called = []
+    monkeypatch.setattr(tasks, "_originate", lambda *a: called.append(a) or True)
+    assert tasks._dial_number(s, object(), number, SimpleNamespace(id=9), route, None) is False
+    assert called == []
+    failed = [p for q, p in s.sql if "status = 'failed'" in q]
+    assert failed and failed[0]["id"] == 11
+    assert failed[0]["reason"] == "Invalid number"
+    assert any("failed_count = failed_count + 1" in q for q, _ in s.sql)
+    assert s.commits >= 1
+
+
+def test_good_number_is_queued(monkeypatch):
+    from types import SimpleNamespace
+    s = RecordingSession()
+    number = SimpleNamespace(id=12, phone_number="8801714101351")
+    route = SimpleNamespace(remove_prefix=None, add_prefix=None, direction="both", tid=4)
+    monkeypatch.setattr(tasks, "_originate", lambda *a: True)
+    assert tasks._dial_number(s, object(), number, SimpleNamespace(id=9), route, None) is True
+    assert any("status = 'queued'" in q for q, _ in s.sql)

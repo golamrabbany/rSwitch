@@ -269,6 +269,15 @@ async def test_get_data_returns_collected_digits():
             "execute-app-arg: 1 1 1 10000 # /v/q1.wav silence_stream://250 rswitch_dtmf \\d+\n") in w.text
 
 
+async def test_get_data_accepts_fewer_digits_than_the_maximum():
+    # AGI GET DATA had no minimum: "1#" on a 2-digit question was the answer "1".
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.get_data("/v/q1.wav", 10000, 2))
+    await _complete(r, w, {"variable_rswitch_dtmf": "1"})
+    assert await asyncio.wait_for(task, 1) == "1"
+    assert "execute-app-arg: 1 2 1 10000 # /v/q1.wav" in w.text
+
+
 async def test_get_data_timeout_returns_empty():
     conn, r, w = await make_conn()
     task = asyncio.create_task(conn.get_data("/v/q1.wav", 5000, 1))

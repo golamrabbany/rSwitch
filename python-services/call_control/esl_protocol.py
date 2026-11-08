@@ -127,7 +127,7 @@ class EslConnection:
         self.channel_vars.pop("variable_rswitch_dtmf", None)
         await self.execute(
             "play_and_get_digits",
-            f"{int(max_digits)} {int(max_digits)} 1 {int(timeout_ms)} # {voice_file_path(path)} "
+            f"1 {int(max_digits)} 1 {int(timeout_ms)} # {voice_file_path(path)} "  # min 1, as GET DATA
             f"silence_stream://250 rswitch_dtmf \\d+",
         )
         return self.channel_vars.get("variable_rswitch_dtmf", "")
