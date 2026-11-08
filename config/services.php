@@ -56,8 +56,9 @@ return [
         'token_secret' => env('LISTEN_TOKEN_SECRET', ''),
     ],
 
-    'asterisk' => [
-        'voice_path' => env('BROADCAST_VOICE_PATH', '/var/spool/asterisk/voicebroadcast'),
+    // Voice broadcast files (8 kHz WAV): written here, played by FreeSWITCH.
+    'voice' => [
+        'path' => env('BROADCAST_VOICE_PATH', '/var/spool/rswitch/voicebroadcast'),
     ],
 
 ];

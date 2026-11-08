@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     fs_xml_secret: str = ""
     engine_esl_host: str = "127.0.0.1"
     engine_esl_port: int = 8084
+    # Where FreeSWITCH reaches the engine's ESL server (originated broadcast calls).
+    engine_esl_addr: str = "127.0.0.1:8084"
+    # Voice broadcast files (8 kHz WAV), written by Laravel, read by FreeSWITCH.
+    voice_path: str = "/var/spool/rswitch/voicebroadcast"
     recording_path: str = "/var/spool/rswitch/recording"
     sounds_path: str = "/usr/share/freeswitch/sounds/rswitch"
     # Live listening: FreeSWITCH streams call audio to <engine_ws_base>/ws/fs-audio/<id>.

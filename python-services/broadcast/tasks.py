@@ -1,6 +1,7 @@
 """
 Celery tasks for voice broadcast execution.
-Uses Asterisk .call files for zero-risk automated dialing.
+Dials through FreeSWITCH with `bgapi originate` (was Asterisk .call files); the
+answered leg runs the engine's BroadcastCallHandler.
 """
 import os
 import time
@@ -8,15 +9,14 @@ import logging
 import redis
 from sqlalchemy import text
 from celery_app import app as celery_app
-from shared.database import get_session
-from broadcast.formatting import build_call_file_content
+from shared.database import get_sync_session_factory
+from broadcast.formatting import build_originate_command
+from call_control.dialstring import trunk as gateway_dial_string
+from shared.config import get_settings
+from shared.esl_api import from_settings as esl_from_settings
 
 logger = logging.getLogger(__name__)
 
-CALL_FILE_DIR = "/var/spool/asterisk/outgoing"
-CALL_FILE_TMP = "/tmp"
-AGI_HOST = os.environ.get("AGI_HOST", "127.0.0.1")
-AGI_PORT = os.environ.get("AGI_PORT", "4573")
 
 
 def get_redis():
@@ -29,9 +29,10 @@ def get_redis():
 
 @celery_app.task(name="broadcast.tasks.process_broadcast")
 def process_broadcast(broadcast_id):
-    """Main broadcast orchestrator — writes .call files, respects concurrency."""
-    session = get_session()
+    """Main broadcast orchestrator — originates through FreeSWITCH, respects concurrency."""
+    session = get_sync_session_factory()()  # plain session: these tasks commit/close it
     r = get_redis()
+    esl = esl_from_settings()
 
     try:
         broadcast = session.execute(text("""
@@ -101,7 +102,7 @@ def process_broadcast(broadcast_id):
 
             if active_count >= broadcast.max_concurrent:
                 time.sleep(2)
-                session.expire_all()  # refresh session cache
+                session.commit()  # end the transaction: REPEATABLE READ would keep showing the old rows
                 continue
 
             # Get next pending number
@@ -120,7 +121,7 @@ def process_broadcast(broadcast_id):
 
                 if still_active and still_active.cnt > 0:
                     time.sleep(2)
-                    session.expire_all()
+                    session.commit()  # end the transaction: REPEATABLE READ would keep showing the old rows
                     continue
                 else:
                     break  # All done
@@ -142,10 +143,18 @@ def process_broadcast(broadcast_id):
 
             # Apply dial manipulation
             dial_number = _apply_manipulation(number.phone_number, trunk)
-            dial_string = f"PJSIP/{dial_number}@trunk-{trunk.direction}-{trunk.id}"
+            endpoint, trunk_id = _trunk_target(trunk)
+            dial_string = gateway_dial_string(dial_number, endpoint)
 
-            # Write .call file (carries trunk + reseller ids for billing)
-            _write_call_file(number, broadcast, dial_string, trunk.id, reseller_id)
+            # Originate (carries trunk + reseller ids for billing)
+            if not _originate(esl, number, broadcast, dial_string, trunk_id, reseller_id):
+                session.execute(text("""
+                    UPDATE broadcast_numbers SET status = 'failed',
+                    error_reason = 'Switch refused the call', updated_at = NOW()
+                    WHERE id = :id
+                """), {"id": number.id})
+                session.commit()
+                continue
 
             # Mark as queued
             session.execute(text("""
@@ -155,7 +164,7 @@ def process_broadcast(broadcast_id):
             """), {"id": number.id})
             session.commit()
 
-            time.sleep(0.3)  # don't flood Asterisk
+            time.sleep(0.3)  # pace originates, as with .call files
 
         # Wait for remaining active numbers (max 10 minutes)
         _wait_for_completion(session, broadcast_id, timeout=600)
@@ -182,26 +191,34 @@ def process_broadcast(broadcast_id):
         session.close()
 
 
-def _write_call_file(number, broadcast, dial_string, outgoing_trunk_id, reseller_id):
-    """Write .call file — atomic (write to /tmp, move to spool)."""
-    content = build_call_file_content(
+def _trunk_target(route) -> tuple[str, int]:
+    """(gateway name, trunk id) for a _select_trunk row. `route.id` is the
+    trunk_routes id; the trunk's own id is `tid`."""
+    return f"trunk-{route.direction}-{route.tid}", route.tid
+
+
+def _originate(esl, number, broadcast, dial_string, outgoing_trunk_id, reseller_id) -> bool:
+    """Ask FreeSWITCH to dial one number (non-blocking: `bgapi`). True if accepted."""
+    command = build_originate_command(
         number, broadcast, dial_string,
         outgoing_trunk_id=outgoing_trunk_id, reseller_id=reseller_id,
+        engine_esl_addr=get_settings().engine_esl_addr,
     )
-
-    temp_path = f"{CALL_FILE_TMP}/bc_{broadcast.id}_{number.id}.call"
-    final_path = f"{CALL_FILE_DIR}/bc_{broadcast.id}_{number.id}.call"
-
-    with open(temp_path, "w") as f:
-        f.write(content)
-    os.chmod(temp_path, 0o666)
-    os.rename(temp_path, final_path)
+    try:
+        reply = esl.api(f"bgapi {command}")
+    except Exception as e:
+        logger.error(f"Broadcast {broadcast.id}: originate for number {number.id} failed: {e}")
+        return False
+    if not reply.startswith("+OK"):
+        logger.warning(f"Broadcast {broadcast.id}: FreeSWITCH refused number {number.id}: {reply.strip()}")
+        return False
+    return True
 
 
 def _select_trunk(session, destination):
     """Select best trunk for destination using longest prefix match."""
     return session.execute(text("""
-        SELECT tr.*, t.name as trunk_name, t.host, t.direction,
+        SELECT tr.*, t.id AS tid, t.name as trunk_name, t.host, t.direction,
                tr.remove_prefix, tr.add_prefix
         FROM trunk_routes tr
         JOIN trunks t ON tr.trunk_id = t.id
@@ -235,13 +252,13 @@ def _wait_for_completion(session, broadcast_id, timeout=600):
         if not active or active.cnt == 0:
             return
         time.sleep(3)
-        session.expire_all()
+        session.commit()  # end the transaction: REPEATABLE READ would keep showing the old rows
 
 
 @celery_app.task(name="broadcast.tasks.check_scheduled_broadcasts")
 def check_scheduled_broadcasts():
     """Beat task: every 60s, start broadcasts where scheduled_at <= now."""
-    session = get_session()
+    session = get_sync_session_factory()()  # plain session: these tasks commit/close it
     try:
         due = session.execute(text("""
             SELECT id FROM broadcasts
@@ -262,7 +279,7 @@ def check_scheduled_broadcasts():
 @celery_app.task(name="broadcast.tasks.cleanup_stuck_broadcast_numbers")
 def cleanup_stuck_broadcast_numbers():
     """Beat task: every 2 min, mark old queued/dialing numbers as failed."""
-    session = get_session()
+    session = get_sync_session_factory()()  # plain session: these tasks commit/close it
     try:
         result = session.execute(text("""
             UPDATE broadcast_numbers

@@ -46,4 +46,32 @@ if "celery" not in sys.modules:
         return lambda fn: fn
 
     _celery.shared_task = _shared_task
+
+    class _Conf(dict):
+        def __getattr__(self, name):
+            return self.get(name)
+
+        def __setattr__(self, name, value):
+            self[name] = value
+
+    class _Celery:
+        """Enough of celery.Celery for celery_app.py to import and @app.task to work."""
+
+        def __init__(self, *args, **kwargs):
+            self.conf = _Conf()
+
+        def task(self, *args, **kwargs):
+            return _shared_task(*args, **kwargs)
+
+        def autodiscover_tasks(self, *args, **kwargs):
+            pass
+
+        def config_from_object(self, *args, **kwargs):
+            pass
+
+    _celery.Celery = _Celery
+    _schedules = types.ModuleType("celery.schedules")
+    _schedules.crontab = lambda *a, **k: ("crontab", a, k)
+    _celery.schedules = _schedules
+    sys.modules["celery.schedules"] = _schedules
     sys.modules["celery"] = _celery

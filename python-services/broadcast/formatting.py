@@ -18,6 +18,7 @@ Two contracts live here:
   populate those CDR columns.
 """
 import json
+import re
 
 
 def build_broadcast_cdr_params(
@@ -63,40 +64,47 @@ def build_broadcast_cdr_params(
     }
 
 
-def build_call_file_content(
+_SAFE_VALUE = re.compile(r"[A-Za-z0-9+_.-]{1,64}")
+
+
+def build_originate_command(
     number,
     broadcast,
     dial_string,
     *,
     outgoing_trunk_id,
     reseller_id,
+    engine_esl_addr,
 ):
-    """Render the Asterisk .call file body for one broadcast number.
+    """The FreeSWITCH `originate` for one broadcast number (was the Asterisk .call file).
 
-    reseller_id is rendered as an empty value when the client has no reseller
-    (direct client under super_admin); the handler reads that back as NULL.
+    The answered leg runs `socket <engine> async full` with rswitch_script=broadcast_call,
+    so the engine's BroadcastCallHandler takes it. Only ids and plain values go on the
+    channel; the voice file and survey JSON are loaded by flows.run_broadcast.
+    reseller_id renders empty when the client has no reseller (handler reads NULL).
     """
-    survey_config = (
-        json.dumps(broadcast.survey_config) if broadcast.survey_config else "{}"
-    )
-    reseller_val = "" if reseller_id is None else reseller_id
+    from call_control.dialstring import UnsafeDialTarget
 
-    return f"""Channel: {dial_string}
-CallerID: "{broadcast.caller_id_name or 'Broadcast'}" <{broadcast.caller_id_number or '0000'}>
-MaxRetries: {broadcast.retry_attempts or 0}
-RetryTime: {broadcast.retry_delay or 300}
-WaitTime: {broadcast.ring_timeout or 30}
-Context: from-broadcast
-Extension: s
-Priority: 1
-Set: BROADCAST_ID={broadcast.id}
-Set: BROADCAST_NUMBER_ID={number.id}
-Set: VOICE_FILE={broadcast.voice_file_path}
-Set: BROADCAST_TYPE={broadcast.type}
-Set: SURVEY_CONFIG={survey_config}
-Set: RSWITCH_USER_ID={broadcast.user_id}
-Set: RSWITCH_SIP_ACCOUNT_ID={broadcast.sip_account_id}
-Set: RSWITCH_OUTGOING_TRUNK_ID={outgoing_trunk_id}
-Set: RSWITCH_RESELLER_ID={reseller_val}
-Set: BROADCAST_CALLEE={number.phone_number}
-"""
+    values = [
+        ("rswitch_script", "broadcast_call"),
+        ("BROADCAST_ID", broadcast.id),
+        ("BROADCAST_NUMBER_ID", number.id),
+        ("BROADCAST_TYPE", broadcast.type),
+        ("BROADCAST_CALLEE", number.phone_number),
+        ("RSWITCH_USER_ID", broadcast.user_id),
+        ("RSWITCH_SIP_ACCOUNT_ID", broadcast.sip_account_id),
+        ("RSWITCH_OUTGOING_TRUNK_ID", outgoing_trunk_id),
+        ("RSWITCH_RESELLER_ID", "" if reseller_id is None else reseller_id),
+        # Asterisk .call: WaitTime / MaxRetries / RetryTime
+        ("originate_timeout", broadcast.ring_timeout or 30),
+        ("originate_retries", broadcast.retry_attempts or 0),
+        ("originate_retry_sleep_ms", (broadcast.retry_delay or 60) * 1000),
+        ("origination_caller_id_number", broadcast.caller_id_number or "0000"),
+    ]
+    parts = []
+    for key, value in values:
+        text_value = "" if value is None else str(value)
+        if text_value and not _SAFE_VALUE.fullmatch(text_value):
+            raise UnsafeDialTarget(f"refusing to originate with {key}={text_value!r}")
+        parts.append(f"{key}={text_value}")
+    return "originate {" + ",".join(parts) + "}" + f"{dial_string} &socket({engine_esl_addr} async full)"

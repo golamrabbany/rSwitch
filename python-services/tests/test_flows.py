@@ -512,3 +512,47 @@ async def test_publish_cdr_sets_reporting_hook(handlers):
                         "${rtp_audio_in_media_packet_count}|${rtp_audio_out_media_packet_count}|"
                         "${rtp_audio_in_skip_packet_count}|${rtp_audio_in_quality_percentage}")
     assert conn.apps().index("api") < conn.apps().index("bridge")
+
+
+# --- broadcast ([from-broadcast]) ------------------------------------------------
+
+class BroadcastDb:
+    def execute(self, sql, params=None):
+        from types import SimpleNamespace
+        return SimpleNamespace(first=lambda: SimpleNamespace(
+            voice_file="promo_42", survey_config='{"version": 2, "questions": []}'))
+
+
+async def test_run_broadcast_loads_voice_and_survey_from_db(monkeypatch):
+    seen = {}
+
+    class H:
+        async def handle(self, conn, session):
+            seen.update(conn.local_vars)
+
+    monkeypatch.setattr(flows, "_broadcast", H())
+    conn = FakeConn(channel_vars={"variable_BROADCAST_ID": "9"})
+    await flows.run_broadcast(conn, BroadcastDb())
+    assert seen["VOICE_FILE"] == "promo_42"
+    assert seen["SURVEY_CONFIG"] == '{"version": 2, "questions": []}'
+
+
+async def test_run_broadcast_answers_waits_then_hands_to_handler(monkeypatch):
+    order = []
+
+    class H:
+        async def handle(self, conn, session):
+            order.append("handler")
+
+    monkeypatch.setattr(flows, "_broadcast", H())
+    conn = FakeConn(channel_vars={"variable_BROADCAST_ID": "9"})
+    real_execute = conn.execute
+
+    async def execute(app, arg=""):
+        order.append(app)
+        return await real_execute(app, arg)
+
+    conn.execute = execute
+    await flows.run_broadcast(conn, BroadcastDb())
+    assert order == ["answer", "sleep", "handler", "hangup"]
+    assert ("sleep", "500") in conn.executed

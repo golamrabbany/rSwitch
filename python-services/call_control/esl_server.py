@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _FLOWS = {
     "route_outbound": flows.run_outbound,
     "route_inbound": flows.run_inbound,
+    "broadcast_call": flows.run_broadcast,
 }
 
 

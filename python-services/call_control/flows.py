@@ -12,12 +12,14 @@ Each step below names the extensions.conf line it replaces. The handlers are the
 same classes the AGI server used; only the transport underneath changed.
 """
 
+import json
 import logging
 import re
 import time
 import unicodedata
 from typing import Optional
 
+from call_control.broadcast_handler import BroadcastCallHandler
 from call_control.call_end_handler import CallEndHandler
 from call_control.dialstring import trunk_id
 from call_control.forward_handler import ForwardCallHandler
@@ -33,6 +35,7 @@ _outbound = OutboundCallHandler()
 _inbound = InboundCallHandler()
 _forward = ForwardCallHandler()
 _call_end = CallEndHandler()
+_broadcast = BroadcastCallHandler()
 
 _SOUND_REJECT = "ss-noservice"
 _SOUND_ERROR = "an-error-has-occurred"
@@ -186,6 +189,38 @@ async def _should_forward(conn, status: str) -> bool:
         or (kind == "cfb" and status == "BUSY")
         or (kind == "cfnr_cfb" and status in ("NOANSWER", "BUSY"))
     )
+
+
+# --- broadcast: [from-broadcast] ------------------------------------------------
+
+async def run_broadcast(conn, session) -> None:
+    """An originated broadcast call, answered by the callee.
+
+    The Asterisk .call file carried VOICE_FILE and SURVEY_CONFIG as channel
+    variables; JSON cannot go in a FreeSWITCH {...} block, so they are loaded here
+    by BROADCAST_ID and the unchanged handler reads them as before.
+    """
+    from sqlalchemy import text
+
+    broadcast_id = await _var(conn, "BROADCAST_ID")
+    row = session.execute(text("""
+        SELECT vf.file_path_asterisk AS voice_file, b.survey_config
+        FROM broadcasts b JOIN voice_files vf ON b.voice_file_id = vf.id
+        WHERE b.id = :id LIMIT 1
+    """), {"id": int(broadcast_id) if broadcast_id.isdecimal() else 0}).first()
+    if row is not None:
+        await conn.set_variable("VOICE_FILE", row.voice_file or "")
+        survey = row.survey_config
+        if survey is not None and not isinstance(survey, str):
+            survey = json.dumps(survey)
+        await conn.set_variable("SURVEY_CONFIG", survey or "{}")
+    # [from-broadcast]: Answer() / Wait(0.5) / AGI(broadcast_call) / Hangup()
+    await conn.execute("answer")
+    await conn.execute("sleep", "500")
+    try:
+        await _broadcast.handle(conn, session)
+    finally:
+        await conn.execute("hangup")
 
 
 # --- shared steps --------------------------------------------------------------

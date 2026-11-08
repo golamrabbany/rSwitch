@@ -250,3 +250,54 @@ async def test_api_rejects_multiline():
     conn, _, _ = await make_conn()
     with pytest.raises(ValueError):
         await conn.api("status\n\napi shutdown")
+
+
+# --- broadcast: prompts and DTMF -------------------------------------------------
+
+async def _complete(r, w, extra=None):
+    uuid = (await wait_for_written(w, r"Event-UUID: (\S+)\n\n")).group(1)
+    r.feed_data(reply())
+    r.feed_data(event({"Event-Name": "CHANNEL_EXECUTE_COMPLETE", "Application-UUID": uuid, **(extra or {})}))
+
+
+async def test_get_data_returns_collected_digits():
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.get_data("/v/q1.wav", 10000, 1))
+    await _complete(r, w, {"variable_rswitch_dtmf": "1"})
+    assert await asyncio.wait_for(task, 1) == "1"
+    assert ("execute-app-name: play_and_get_digits\n"
+            "execute-app-arg: 1 1 1 10000 # /v/q1.wav silence_stream://250 rswitch_dtmf \\d+\n") in w.text
+
+
+async def test_get_data_timeout_returns_empty():
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.get_data("/v/q1.wav", 5000, 1))
+    await _complete(r, w)
+    assert await asyncio.wait_for(task, 1) == ""
+
+
+async def test_get_data_does_not_return_a_previous_answer():
+    conn, r, w = await make_conn()
+    conn.channel_vars["variable_rswitch_dtmf"] = "9"
+    task = asyncio.create_task(conn.get_data("/v/q2.wav", 5000, 1))
+    await _complete(r, w)
+    assert await asyncio.wait_for(task, 1) == ""
+
+
+async def test_stream_file_plays_the_voice_file():
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.stream_file("promo_42"))
+    await _complete(r, w)
+    await asyncio.wait_for(task, 1)
+    assert "execute-app-arg: /var/spool/rswitch/voicebroadcast/promo_42.wav\n" in w.text
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("promo_42", "/var/spool/rswitch/voicebroadcast/promo_42.wav"),
+    ("/var/spool/asterisk/voicebroadcast/promo_42", "/var/spool/rswitch/voicebroadcast/promo_42.wav"),
+    ("/var/spool/asterisk/voicebroadcast/q1.wav", "/var/spool/rswitch/voicebroadcast/q1.wav"),
+    ("/srv/other/x.wav", "/srv/other/x.wav"),
+])
+def test_voice_file_path_rules(raw, expected):
+    from call_control.esl_protocol import voice_file_path
+    assert voice_file_path(raw) == expected
