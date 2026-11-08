@@ -1,18 +1,18 @@
 """Generate the derived SIPp scenarios from the hand-written ones.
 
-Run: python3 docker/sipp/generate_extra.py   (rewrites the four files below)
+Run: python3 docker/sipp/generate_extra.py   (rewrites the files below)
 
 uac_call_fail.xml       phone call that ends in any final failure response
 uac_cancel.xml          phone call cancelled by the caller while ringing
-uac_register_answer.xml phone registers, then answers one incoming call
 uas_503.xml             carrier that rejects every INVITE with 503
+uas_480.xml             carrier that answers 480 (no answer; RG's carrier sends cause 19 this way)
+uac_call_trunk.xml      a carrier placing a call inbound: like uac_call, no digest challenge
 """
 
 from pathlib import Path
 
 HERE = Path(__file__).parent
 uac = (HERE / "uac_call.xml").read_text()
-reg = (HERE / "uac_register.xml").read_text()
 busy = (HERE / "uas_busy.xml").read_text()
 answer = (HERE / "uas_answer.xml").read_text()
 
@@ -75,18 +75,22 @@ cancel = (
 )
 (HERE / "uac_cancel.xml").write_text(cancel)
 
-# Register, then behave exactly like the answering carrier for one call.
-answer_body = answer[answer.index('  <recv request="INVITE" crlf="true"/>'): answer.index("</scenario>")]
-register_answer = (
-    reg[: reg.index("</scenario>")].replace('name="uac_register"', 'name="uac_register_answer"')
-    + answer_body.replace("Contact: <sip:carrier@", "Contact: <sip:[service]@")
-    + "</scenario>\n"
-)
-(HERE / "uac_register_answer.xml").write_text(register_answer)
 
 (HERE / "uas_503.xml").write_text(
     busy.replace('name="uas_busy"', 'name="uas_503"')
     .replace("486 Busy Here", "503 Service Unavailable")
     .replace("answers every INVITE with 486 Busy Here", "answers every INVITE with 503")
 )
-print("generated 4 scenarios")
+(HERE / "uas_480.xml").write_text(
+    busy.replace('name="uas_busy"', 'name="uas_480"')
+    .replace("486 Busy Here", "480 Temporarily Unavailable")
+    .replace("answers every INVITE with 486 Busy Here", "answers every INVITE with 480 (callee did not answer)")
+)
+
+# Carriers are let in by the trunks ACL, not challenged: drop the 401/407 round.
+first_invite_end = uac.index('  <recv response="100" optional="true"/>\n  <recv response="407"')
+answered_tail = uac[uac.index('  <recv response="100" optional="true"/>\n  <recv response="180" optional="true"/>'):]
+trunk_call = (uac[:first_invite_end] + answered_tail).replace('name="uac_call"', 'name="uac_call_trunk"')
+trunk_call = trunk_call.replace("CSeq: 2 ACK", "CSeq: 1 ACK").replace("CSeq: 3 BYE", "CSeq: 2 BYE")
+(HERE / "uac_call_trunk.xml").write_text(trunk_call)
+print("generated 5 scenarios")

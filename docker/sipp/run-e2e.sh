@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# End-to-end SIP calls through FreeSWITCH + the rSwitch engine, asserted on CDRs.
+#
+#   ./vendor/bin/sail up -d && docker/sipp/run-e2e.sh
+#
+# Starts three SIPp containers on the compose network (a carrier, a carrier that
+# always answers 503, and a phone), creates an isolated test tenant through the
+# real Laravel provisioning (docker/sipp/e2e_fixture.php), runs nine scenarios,
+# and removes the tenant again. Assertions read call_records and FreeSWITCH, never
+# SIPp's exit code: SIPp can exit 0 on a timeout with no call counted.
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+
+DC="docker compose"
+NET=rswitch_sail
+IMG=rswitch/sipp:test
+PASS=0
+FAIL=0
+RESULTS=()
+
+ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
+sql() { $DC exec -T -e Q="$1" mysql sh -c 'mysql -usail -p"$MYSQL_PASSWORD" rswitch -N -e "$Q"' 2>/dev/null | tr -d '\r'; }
+fixture() { $DC exec -T laravel.test php docker/sipp/e2e_fixture.php "$@"; }
+sipp_in() { local c=$1; shift; docker exec "$c" sipp "$@" >/dev/null 2>&1; }
+sipp_bg() { local c=$1; shift; docker exec -d "$c" sipp "$@"; }
+
+# Newest CDR for the test client, with a column list.
+latest() { sql "SELECT $1 FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR ORDER BY id DESC LIMIT 1"; }
+cdr_count() { sql "SELECT COUNT(*) FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR"; }
+
+# Wait until the newest CDR is no longer in_progress (call_end ran), up to 15 s.
+settle() {
+  for _ in $(seq 1 30); do
+    [ "$(latest status)" != "in_progress" ] && return 0
+    sleep 0.5
+  done
+}
+
+check() { # check "<scenario>" "<description>" <expected> <actual> [detail]
+  local detail=${5:+ [$5]}
+  if [ "$3" = "$4" ]; then
+    PASS=$((PASS + 1)); RESULTS+=("PASS  $1: $2$detail")
+  else
+    FAIL=$((FAIL + 1)); RESULTS+=("FAIL  $1: $2 (expected '$3', got '$4')$detail")
+  fi
+}
+
+cleanup() {
+  fixture down >/dev/null 2>&1
+  docker rm -f e2e-carrier e2e-carrier503 e2e-phone >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+# --- setup ------------------------------------------------------------------------
+cleanup
+for c in e2e-carrier e2e-carrier503 e2e-phone; do
+  docker run -d --name "$c" --network "$NET" --entrypoint sleep "$IMG" infinity >/dev/null
+done
+CARRIER_IP=$(ip_of e2e-carrier)
+CARRIER503_IP=$(ip_of e2e-carrier503)
+FS_IP=$(ip_of rswitch-freeswitch-1)
+eval "$(fixture up "$CARRIER_IP" "$CARRIER503_IP")" || { echo "fixture up failed"; exit 1; }
+sleep 2   # gateways rescan + reloadacl
+echo "carrier=$CARRIER_IP carrier503=$CARRIER503_IP freeswitch=$FS_IP client=$CLIENT_ID trunk=$TRUNK_ID"
+
+phone_call() { # phone_call <scenario.xml> <number> <user> <password> [talk_ms]
+  sipp_in e2e-phone -sf "/scenarios/$1" -s "$2" -key caller "$3" -au "$3" -ap "$4" \
+    -d "${5:-1000}" -m 1 -timeout 40s "$FS_IP:5060"
+}
+
+# --- 1. outbound answered -----------------------------------------------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 5000
+settle
+read -r disp billsec duration flow rx_c rx_t <<<"$(latest "disposition, billsec, duration, call_flow, IFNULL(rtp_cust_rx_count,-1), IFNULL(rtp_trunk_rx_count,-1)")"
+check 1 "answered" "ANSWERED" "$disp"
+check 1 "billsec 4..6" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 6 ] && echo 1 || echo 0)" "billsec=$billsec"
+check 1 "duration >= billsec + 2 (ring)" "1" "$([ "${duration:-0}" -ge $(( ${billsec:-0} + 2 )) ] && echo 1 || echo 0)" "duration=$duration"
+check 1 "call_flow" "sip_to_trunk" "$flow"
+check 1 "customer leg RTP captured" "1" "$([ "${rx_c:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_c"
+check 1 "trunk leg RTP captured" "1" "$([ "${rx_t:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_t"
+for _ in $(seq 1 20); do [ "$(latest "total_cost > 0")" = "1" ] && break; sleep 0.5; done
+check 1 "rated (total_cost > 0)" "1" "$(latest "total_cost > 0")"
+
+# --- 2. busy -------------------------------------------------------------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_busy.xml -p 5060 -m 1 -timeout 20s
+phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+settle
+read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 2 "busy" "BUSY" "$disp"
+check 2 "cause 17" "17" "$cause"
+
+# --- 3. no answer (carrier 480, as RG's carrier signals cause 19) ---------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_480.xml -p 5060 -m 1 -timeout 20s
+phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+settle
+check 3 "no answer" "NO ANSWER" "$(latest disposition)"
+
+# --- 4. caller cancels while ringing --------------------------------------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_noanswer.xml -p 5060 -m 1 -timeout 20s
+phone_call uac_cancel.xml 99912345 "$SIP_A" "$SIP_A_PW"
+settle
+read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 4 "cancel" "CANCEL" "$disp"
+check 4 "cause 127 (as RG history)" "127" "$cause"
+
+# --- 5. failover: primary 503, secondary answers ---------------------------------------
+sipp_bg e2e-carrier503 -sf /scenarios/uas_503.xml -p 5060 -m 1 -timeout 20s
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 30s
+phone_call uac_call.xml 99951234 "$SIP_A" "$SIP_A_PW" 3000
+settle
+read -r disp trunk rx_t <<<"$(latest "disposition, outgoing_trunk_id, IFNULL(rtp_trunk_rx_count,-1)")"
+check 5 "answered on failover" "ANSWERED" "$disp"
+# Same as on Asterisk: the CDR keeps the PRIMARY trunk even when failover answers.
+check 5 "CDR trunk = primary (existing behaviour)" "$TRUNK503_ID" "$trunk"
+check 5 "trunk RTP from the answering leg" "1" "$([ "${rx_t:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_t"
+
+# --- 6. inbound DID to a registered phone ---------------------------------------------
+# Register, then answer with a separate UAS run on the same port: one SIPp scenario
+# cannot do both, because FreeSWITCH's INVITE has a new Call-ID that SIPp would
+# not map to the REGISTER "call" and would discard.
+sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "$SIP_A_PW" \
+  -p 5070 -m 1 -timeout 15s "$FS_IP:5060"
+sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
+sleep 2
+check 6 "phone registered" "1" "$($DC exec -T freeswitch fs_cli -x 'sofia status profile internal reg' 2>/dev/null | grep -c "User:.*$SIP_A@")"
+sipp_in e2e-carrier -sf /scenarios/uac_call_trunk.xml -s "$DID" -key caller 8801711000000 \
+  -d 3000 -m 1 -timeout 40s "$FS_IP:5080"
+settle
+read -r disp flow <<<"$(latest "disposition, call_flow")"
+check 6 "answered" "ANSWERED" "$disp"
+check 6 "call_flow" "trunk_to_sip" "$flow"
+
+# --- 7. unknown source IP on the carrier port --------------------------------------------
+before=$(cdr_count)
+docker exec e2e-phone sh -c "sipp -sf /scenarios/uac_call_trunk.xml -s $DID -key caller 1 -m 1 -timeout 8s \
+  -trace_msg -message_file /tmp/u.log $FS_IP:5080 >/dev/null 2>&1; grep -c '^SIP/2.0 403' /tmp/u.log" >/tmp/e2e_403 2>/dev/null
+check 7 "403 from FreeSWITCH" "1" "$([ "$(cat /tmp/e2e_403 2>/dev/null || echo 0)" -ge 1 ] && echo 1 || echo 0)"
+check 7 "no CDR" "$before" "$(cdr_count)"
+
+# --- 8. no balance: rejected with the prompt and a FAILED CDR -----------------------------
+# Admission rejects only when balance + credit < min_balance_for_calls (default 0), so a
+# balance of exactly 0 is still admitted with a 60 s minimum cap; -1 is refused.
+fixture balance -1
+phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+sleep 3
+read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 8 "rejected" "FAILED" "$disp"
+check 8 "reason NO_BALANCE" "NO_BALANCE" "$cause"
+fixture balance 100
+
+# --- 9. recording ------------------------------------------------------------------------
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+phone_call uac_call.xml 99912345 "$SIP_B" "$SIP_B_PW" 4000
+settle
+uuid=$(latest uuid)
+size=$($DC exec -T freeswitch sh -c "stat -c %s /var/spool/rswitch/recording/$uuid.wav 2>/dev/null || echo 0" | tr -d '\r')
+check 9 "recording > 40 KB" "1" "$([ "${size:-0}" -gt 40000 ] && echo 1 || echo 0)" "size=$size"
+
+# --- report ------------------------------------------------------------------------------
+printf '%s\n' "${RESULTS[@]}"
+echo "passed=$PASS failed=$FAIL"
+[ "$FAIL" -eq 0 ]
