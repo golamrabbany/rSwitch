@@ -312,7 +312,7 @@
                             </div>
                             <div>
                                 <p class="text-sm font-medium text-emerald-800">Provisioned</p>
-                                <p class="text-xs text-emerald-600">Active in PJSIP config</p>
+                                <p class="text-xs text-emerald-600">Gateway file written for the switch</p>
                             </div>
                         </div>
                     @else
@@ -324,7 +324,7 @@
                             </div>
                             <div>
                                 <p class="text-sm font-medium text-red-800">Not Provisioned</p>
-                                <p class="text-xs text-red-600">Not in PJSIP config</p>
+                                <p class="text-xs text-red-600">No gateway file for the switch</p>
                             </div>
                         </div>
                     @endif

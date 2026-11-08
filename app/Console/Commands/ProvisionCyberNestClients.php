@@ -15,9 +15,9 @@ use Illuminate\Support\Str;
  * block of Bangladesh-format numbers under a reseller, KYC-approved, prepaid
  * with 0 balance, assigned a rate group, 2 channels each.
  *
- * SIP accounts are provisioned to Asterisk realtime with skipReload, then the
- * forced single codec (ulaw) is widened to ulaw,alaw,g729 (g729 handsets), and
- * a single pjsip reload runs at the very end.
+ * SIP accounts are provisioned with skipReload, then the forced single codec
+ * (ulaw) is widened to ulaw,alaw,g729 (g729 handsets), and a single switch
+ * reload runs at the very end.
  */
 class ProvisionCyberNestClients extends Command
 {

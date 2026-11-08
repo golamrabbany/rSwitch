@@ -217,7 +217,7 @@ class SipAccountController extends Controller
 
         $sip = SipAccount::create($validated);
 
-        // Provision to Asterisk realtime tables
+        // Provision to FreeSWITCH (directory served by the engine)
         $this->provisioning->provision($sip);
 
         AuditService::logCreated($sip, 'sip_account.created');
@@ -307,7 +307,7 @@ class SipAccountController extends Controller
 
         $sipAccount->update($validated);
 
-        // Re-provision to Asterisk
+        // Re-provision to FreeSWITCH
         if ($sipAccount->status === 'active') {
             $this->provisioning->provision($sipAccount);
         } else {
@@ -326,7 +326,7 @@ class SipAccountController extends Controller
 
         $username = $sipAccount->username;
 
-        // Deprovision from Asterisk first
+        // Deprovision from FreeSWITCH first
         $this->provisioning->deprovision($sipAccount);
 
         AuditService::logAction('sip_account.deleted', $sipAccount, ['username' => $username]);
@@ -356,7 +356,7 @@ class SipAccountController extends Controller
     }
 
     /**
-     * Re-sync the SIP account to Asterisk realtime tables.
+     * Re-sync the SIP account to FreeSWITCH.
      */
     public function reprovision(SipAccount $sipAccount)
     {

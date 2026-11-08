@@ -5,7 +5,7 @@
 #
 # Starts three SIPp containers on the compose network (a carrier, a carrier that
 # always answers 503, and a phone), creates an isolated test tenant through the
-# real Laravel provisioning (docker/sipp/e2e_fixture.php), runs nine scenarios,
+# real Laravel provisioning (docker/sipp/e2e_fixture.php), runs the scenarios below,
 # and removes the tenant again. Assertions read call_records and FreeSWITCH, never
 # SIPp's exit code: SIPp can exit 0 on a timeout with no call counted.
 set -uo pipefail
@@ -288,6 +288,26 @@ check 14 "no answer: not completed" "queued" "$(bq status)"
 sql "UPDATE broadcast_numbers SET updated_at = NOW() - INTERVAL 6 MINUTE WHERE id=$NUMBER_ID" >/dev/null
 dc exec -T python-worker python -c "from broadcast.tasks import cleanup_stuck_broadcast_numbers as c; c()" >/dev/null 2>&1
 check 14 "no answer: swept to failed" "failed|No answer after retries" "$(bq "CONCAT(status,'|',error_reason)")"
+
+# --- 15. phone to phone (P2P) -------------------------------------------------------------
+# Registration is FreeSWITCH's (sofia_contact), not Asterisk's ps_contacts table.
+# (a) to a registered phone: rings it, answered, flow sip_to_sip
+sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "$SIP_A_PW" \
+  -p 5070 -m 1 -timeout 15s "$FS_IP:5060"
+sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
+sleep 1
+phone_call uac_call.xml "$SIP_A" "$SIP_B" "$SIP_B_PW" 2000
+settle
+IFS=$'\t' read -r disp flow callee <<<"$(latest "disposition, call_flow, callee")"
+check 15 "registered: answered" "ANSWERED" "$disp"
+check 15 "registered: call_flow" "sip_to_sip" "$flow"
+check 15 "registered: callee" "$SIP_A" "$callee"
+# (b) to a phone that is not registered: prompt, FAILED CDR with the reason
+phone_call uac_call_fail.xml "$SIP_B" "$SIP_A" "$SIP_A_PW"
+sleep 3
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 15 "unregistered: rejected" "FAILED" "$disp"
+check 15 "unregistered: reason" "CALLEE_NOT_REGISTERED" "$cause"
 
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"

@@ -1,6 +1,10 @@
-"""Per-leg RTP quality values, read from AGI variables set in the dialplan.
+"""Per-leg RTP quality values: one `RTP_{prefix}_ALL` summary per leg.
 
-CHANNEL(rtpqos,audio,<field>) is empty inside a hangup handler on this Asterisk
+On FreeSWITCH the summary is built from the leg's hangup-event RTP stats
+(summary_from_freeswitch, via fs_vars); the format below is the one the Asterisk
+dialplan produced, kept so the parser and the CDR columns did not change.
+
+History: CHANNEL(rtpqos,audio,<field>) was empty inside a hangup handler on Asterisk
 -- the RTP instance is already torn down by the time hangup handlers run
 (confirmed on live production calls: all=[] lc=[] rc=[]). CHANNEL(rtcp,all,audio)
 does work there, so the dialplan captures ONE variable per leg

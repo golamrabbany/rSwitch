@@ -10,11 +10,7 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://redis:6379/0"
 
-    # Asterisk AMI
-    asterisk_ami_host: str = "asterisk"
-    asterisk_ami_port: int = 5038
-    asterisk_ami_user: str = "admin"
-    asterisk_ami_secret: str = "admin"
+    # Live-listen browser tokens (shared with Laravel's LISTEN_TOKEN_SECRET)
     listen_token_secret: str = ""
 
     # FreeSWITCH (replaces Asterisk). Inbound ESL is used by the trunk-leg listener;
@@ -47,6 +43,9 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        # Unknown .env keys (e.g. ASTERISK_AMI_* left on servers migrated from
+        # Asterisk) must not stop the engine: pydantic-settings forbids them by default.
+        extra = "ignore"
 
 
 @lru_cache

@@ -260,7 +260,7 @@ async def trigger_restore_archive(request: dict):
 
 @app.get("/api/active-calls")
 async def get_active_calls():
-    """Get active calls from Asterisk AMI (REST fallback)."""
+    """Active calls from the FreeSWITCH event listener (REST fallback for the WebSocket)."""
     ami = get_monitor()
     return {
         "calls": ami.get_active_calls_list(),
@@ -271,7 +271,7 @@ async def get_active_calls():
 
 @app.get("/api/contacts")
 async def get_contacts():
-    """Get all registered SIP contacts from Asterisk AMI (real-time)."""
+    """All registered SIP contacts, as FreeSWITCH reports them (real-time)."""
     ami = get_monitor()
     return ami.get_registered_contacts()
 
@@ -280,7 +280,6 @@ async def get_contacts():
 async def get_contacts_status(request: dict):
     """
     Check registration status for specific SIP usernames.
-    Replaces the PHP shell_exec('sudo asterisk -rx "pjsip show contacts"') approach.
 
     Request: {"usernames": ["100090", "100001", ...]}
     Response: {"100090": {"ip": "37.111.242.90", "status": "Avail"}, ...}

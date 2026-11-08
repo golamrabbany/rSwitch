@@ -1,4 +1,4 @@
-"""Call flows: what docker/asterisk/conf/extensions.conf did, run by the engine.
+"""Call flows: what the Asterisk dialplan (extensions.conf, now removed) did, run by the engine.
 
 FreeSWITCH's XML dialplan is evaluated before the call runs, so it cannot branch
 on variables the routing handler sets mid-call. The dialplan therefore hands

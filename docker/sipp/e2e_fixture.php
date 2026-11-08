@@ -58,6 +58,12 @@ if ($action === 'up') {
                 'rate_group_id' => $group->id, 'prefix' => '999', 'destination' => 'E2E test',
                 'rate_per_minute' => $perMinute, 'min_duration' => 0, 'billing_increment' => 1,
             ]);
+            // Phone-to-phone: the engine's rate gate runs before its P2P check, so a
+            // dialled SIP username (777xxxx) must match a rate to reach it (as on RG).
+            Rate::factory()->create([
+                'rate_group_id' => $group->id, 'prefix' => '777', 'destination' => 'E2E P2P',
+                'rate_per_minute' => $perMinute, 'min_duration' => 0, 'billing_increment' => 1,
+            ]);
         }
 
         $reseller = User::factory()->reseller()->create([

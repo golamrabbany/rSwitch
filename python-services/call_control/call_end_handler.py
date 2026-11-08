@@ -20,7 +20,7 @@ import redis as redis_lib
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.rtp_qos import read_rtp_qos
 
 logger = logging.getLogger(__name__)
@@ -44,13 +44,13 @@ DIALSTATUS_MAP = {
 class CallEndHandler:
     """Handles call completion and CDR update via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
             logger.error(f"CallEnd handler error: {e}", exc_info=True)
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         # 1. Get CDR UUID
         cdr_uuid = await agi.get_variable("CDR_UUID")
         if not cdr_uuid:

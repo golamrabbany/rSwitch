@@ -13,9 +13,9 @@ Two contracts live here:
   client+reseller billing, trunk cost. Timestamps are supplied by the caller
   (engine-local datetime.now()), never UTC.
 
-* build_call_file_content — the Asterisk .call file. It now also passes the
-  outgoing trunk id and the client's reseller id so the AGI handler can
-  populate those CDR columns.
+* build_originate_command — the FreeSWITCH `originate` for one number (it
+  replaced the Asterisk .call file). It passes the outgoing trunk id and the
+  client's reseller id so the call-end handler can populate those CDR columns.
 """
 import json
 import re
