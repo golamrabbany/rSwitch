@@ -745,7 +745,7 @@ install_application() {
     # FreeSWITCH, engine and live-listen settings.
     # Drop any keys the block below defines, so they aren't duplicated. phpdotenv
     # uses the FIRST occurrence, so a stale empty key (from .env.example) would win.
-    sed -i -E '/^(AGI_HOST|AGI_PORT|AMI_HOST|AMI_PORT|AMI_USER|AMI_SECRET|FREESWITCH_[A-Z_]+|BROADCAST_VOICE_PATH|PYTHON_API_URL|LISTEN_TOKEN_SECRET)=/d' .env
+    sed -i -E '/^(AGI_HOST|AGI_PORT|AMI_HOST|AMI_PORT|AMI_USER|AMI_SECRET|FREESWITCH_[A-Z_]+|RECORDING_PATH|BROADCAST_VOICE_PATH|PYTHON_API_URL|LISTEN_TOKEN_SECRET)=/d' .env
 
     cat >> .env << EOF
 
@@ -755,6 +755,7 @@ FREESWITCH_ESL_PORT=8021
 FREESWITCH_ESL_PASSWORD=${FREESWITCH_ESL_PASSWORD}
 FREESWITCH_DOMAIN=${FREESWITCH_DOMAIN}
 FREESWITCH_GATEWAY_DIR=${FS_GATEWAY_DIR}
+RECORDING_PATH=${FS_RECORDING_DIR}
 
 BROADCAST_VOICE_PATH=${FS_VOICE_DIR}
 
