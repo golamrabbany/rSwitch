@@ -20,7 +20,7 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.dialstring import trunk_id as dialstring_trunk_id
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 class ForwardCallHandler:
     """Creates a CDR for forwarded calls to external numbers."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
@@ -37,7 +37,7 @@ class ForwardCallHandler:
             # Don't block the forward — just skip CDR creation
             await agi.set_variable("FORWARD_CDR_UUID", "")
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         forward_from = await agi.get_variable("FORWARD_FROM") or ""
         forward_dest = await agi.get_variable("FORWARD_DEST") or ""
         dial_string = await agi.get_variable("FORWARD_DIAL_STRING") or ""

@@ -18,7 +18,7 @@ import uuid as uuid_lib
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.dialstring import trunk
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ class TransitCallHandler:
 
     async def handle(
         self,
-        agi: AgiConnection,
+        agi: CallConnection,
         session: Session,
         incoming_trunk_id: int,
         caller_id: str,
@@ -47,7 +47,7 @@ class TransitCallHandler:
 
     async def _process(
         self,
-        agi: AgiConnection,
+        agi: CallConnection,
         session: Session,
         incoming_trunk_id: int,
         caller_id: str,

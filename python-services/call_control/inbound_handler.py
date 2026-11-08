@@ -21,7 +21,7 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.dialstring import UnsafeDialTarget, ring_all, sip_user, trunk
 from call_control.transit_handler import TransitCallHandler
 
@@ -48,14 +48,14 @@ def _reverse_bd_mnp(number: str) -> str:
 class InboundCallHandler:
     """Handles inbound call routing decisions via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
             logger.error(f"Inbound handler error: {e}", exc_info=True)
             await agi.set_variable("ROUTE_ACTION", "REJECT")
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         extension = agi.get_extension()  # Called DID number
         raw_caller = agi.get_caller_id()  # Original from trunk (may be MNP)
         clean_caller = _reverse_bd_mnp(raw_caller)  # Reversed for display

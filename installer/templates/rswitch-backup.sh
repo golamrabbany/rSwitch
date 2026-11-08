@@ -1,6 +1,6 @@
 #!/bin/bash
 # rSwitch Daily Backup Script — runs at 2 AM via cron
-# Backs up: MySQL database, Asterisk configs, environment files
+# Backs up: MySQL database, FreeSWITCH config + trunk gateways, environment files
 #
 # HISTORY: this script silently produced 20-byte (empty) database dumps for
 # weeks. mysqldump was invoked with NO credentials, so it failed with
@@ -50,11 +50,11 @@ else
     rc=1
 fi
 
-# ── Asterisk configs ───────────────────────────────────────────────────────
-if tar czf "${BACKUP_DIR}/asterisk_${DATE}.tar.gz" -C /etc asterisk/; then
-    echo "  Asterisk configs: OK"
+# ── FreeSWITCH config (includes the trunk gateway files Laravel writes) ──────
+if tar czf "${BACKUP_DIR}/freeswitch_${DATE}.tar.gz" -C /etc freeswitch/ default/rswitch-freeswitch; then
+    echo "  FreeSWITCH config: OK"
 else
-    echo "  Asterisk configs: FAILED" >&2
+    echo "  FreeSWITCH config: FAILED" >&2
     rc=1
 fi
 

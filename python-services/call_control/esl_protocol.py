@@ -118,6 +118,20 @@ class EslConnection:
             await self.execute(app, ",".join(args))
         return ""
 
+    async def stream_file(self, path: str) -> None:
+        """Play a broadcast prompt (AGI STREAM FILE)."""
+        await self.execute("playback", voice_file_path(path))
+
+    async def get_data(self, path: str, timeout_ms: int, max_digits: int) -> str:
+        """Play a prompt and collect DTMF (AGI GET DATA). '' if nothing was pressed."""
+        self.channel_vars.pop("variable_rswitch_dtmf", None)
+        await self.execute(
+            "play_and_get_digits",
+            f"1 {int(max_digits)} 1 {int(timeout_ms)} # {voice_file_path(path)} "  # min 1, as GET DATA
+            f"silence_stream://250 rswitch_dtmf \\d+",
+        )
+        return self.channel_vars.get("variable_rswitch_dtmf", "")
+
     async def verbose(self, message: str, level: int = 1) -> None:
         logger.info(message)
 
@@ -279,6 +293,24 @@ async def read_message(reader: asyncio.StreamReader) -> Optional[dict[str, str]]
         else:
             headers["_body"] = body.decode("utf-8", "replace")
     return headers
+
+
+_LEGACY_VOICE_DIR = "/var/spool/asterisk/voicebroadcast/"
+
+
+def voice_file_path(raw: str) -> str:
+    """Broadcast voice file as stored (Asterisk style) -> a path FreeSWITCH can play.
+
+    voice_files.file_path_asterisk is a bare name without extension; survey
+    questions may carry an absolute Asterisk spool path. Both move to voice_path.
+    """
+    voice_dir = get_settings().voice_path.rstrip("/")
+    path = raw or ""
+    if path.startswith(_LEGACY_VOICE_DIR):
+        path = f"{voice_dir}/{path[len(_LEGACY_VOICE_DIR):]}"
+    elif not os.path.isabs(path):
+        path = f"{voice_dir}/{path}"
+    return path if "." in os.path.basename(path) else f"{path}.wav"
 
 
 def sound_path(name: str) -> str:

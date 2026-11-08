@@ -425,7 +425,7 @@
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                                 </svg>
-                                <span>PJSIP endpoint configured</span>
+                                <span>Switch gateway configured</span>
                             </div>
                             <div class="flex items-center gap-2 text-gray-600">
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">

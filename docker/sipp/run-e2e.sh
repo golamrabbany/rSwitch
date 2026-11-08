@@ -5,7 +5,7 @@
 #
 # Starts three SIPp containers on the compose network (a carrier, a carrier that
 # always answers 503, and a phone), creates an isolated test tenant through the
-# real Laravel provisioning (docker/sipp/e2e_fixture.php), runs nine scenarios,
+# real Laravel provisioning (docker/sipp/e2e_fixture.php), runs the scenarios below,
 # and removes the tenant again. Assertions read call_records and FreeSWITCH, never
 # SIPp's exit code: SIPp can exit 0 on a timeout with no call counted.
 set -uo pipefail
@@ -259,6 +259,55 @@ settle
 IFS=$'\t' read -r disp billsec <<<"$(latest "disposition, billsec")"
 check 13 "call completed normally" "ANSWERED" "$disp"
 check 13 "full talk time" "1" "$([ "${billsec:-0}" -ge 11 ] && echo 1 || echo 0)" "billsec=$billsec"
+
+# --- 14. voice broadcast through FreeSWITCH originate ----------------------------------------
+docker run --rm -v rswitch_rswitch-voice:/v --entrypoint sox "$IMG" -n -r 8000 -c 1 -b 16 /v/e2e_voice.wav synth 2 sine 600 2>/dev/null
+bq() { sql "SELECT $1 FROM broadcast_numbers WHERE id=$NUMBER_ID"; }
+run_broadcast() { dc exec -T python-worker python -c "from broadcast.tasks import process_broadcast; process_broadcast.delay($BROADCAST_ID)" >/dev/null 2>&1; }
+
+# (a) simple message, answered
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+eval "$(fixture broadcast simple 30)"; run_broadcast
+for _ in $(seq 1 60); do [ "$(bq status)" = "completed" ] && break; sleep 0.5; done
+check 14 "simple: number completed" "completed" "$(bq status)"
+for _ in $(seq 1 30); do [ "$(sql "SELECT status FROM broadcasts WHERE id=$BROADCAST_ID")" = "completed" ] && break; sleep 0.5; done
+check 14 "simple: broadcast completed" "completed" "$(sql "SELECT status FROM broadcasts WHERE id=$BROADCAST_ID")"
+check 14 "simple: CDR billed" "1" "$(sql "SELECT COUNT(*) FROM call_records WHERE broadcast_id=$BROADCAST_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND total_cost > 0")"
+
+# (b) survey: the callee presses 1
+sipp_bg e2e-carrier -sf /scenarios/uas_answer_dtmf1.xml -p 5060 -m 1 -timeout 60s
+eval "$(fixture broadcast survey 30)"; run_broadcast
+for _ in $(seq 1 60); do [ "$(bq status)" = "completed" ] && break; sleep 0.5; done
+check 14 "survey: DTMF 1 recorded" '{"q1": "1"}' "$(bq survey_response)"
+
+# (c) nobody answers: stays queued, then the existing sweep fails it
+sipp_bg e2e-carrier -sf /scenarios/uas_noanswer.xml -p 5060 -m 1 -timeout 30s
+eval "$(fixture broadcast simple 5)"; run_broadcast
+sleep 10
+check 14 "no answer: not completed" "queued" "$(bq status)"
+sql "UPDATE broadcast_numbers SET updated_at = NOW() - INTERVAL 6 MINUTE WHERE id=$NUMBER_ID" >/dev/null
+dc exec -T python-worker python -c "from broadcast.tasks import cleanup_stuck_broadcast_numbers as c; c()" >/dev/null 2>&1
+check 14 "no answer: swept to failed" "failed|No answer after retries" "$(bq "CONCAT(status,'|',error_reason)")"
+
+# --- 15. phone to phone (P2P) -------------------------------------------------------------
+# Registration is FreeSWITCH's (sofia_contact), not Asterisk's ps_contacts table.
+# (a) to a registered phone: rings it, answered, flow sip_to_sip
+sipp_in e2e-phone -sf /scenarios/uac_register.xml -s "$SIP_A" -au "$SIP_A" -ap "$SIP_A_PW" \
+  -p 5070 -m 1 -timeout 15s "$FS_IP:5060"
+sipp_bg e2e-phone -sf /scenarios/uas_answer.xml -p 5070 -m 1 -timeout 40s
+sleep 1
+phone_call uac_call.xml "$SIP_A" "$SIP_B" "$SIP_B_PW" 2000
+settle
+IFS=$'\t' read -r disp flow callee <<<"$(latest "disposition, call_flow, callee")"
+check 15 "registered: answered" "ANSWERED" "$disp"
+check 15 "registered: call_flow" "sip_to_sip" "$flow"
+check 15 "registered: callee" "$SIP_A" "$callee"
+# (b) to a phone that is not registered: prompt, FAILED CDR with the reason
+phone_call uac_call_fail.xml "$SIP_B" "$SIP_A" "$SIP_A_PW"
+sleep 3
+IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+check 15 "unregistered: rejected" "FAILED" "$disp"
+check 15 "unregistered: reason" "CALLEE_NOT_REGISTERED" "$cause"
 
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"

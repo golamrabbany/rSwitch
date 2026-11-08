@@ -1,0 +1,29 @@
+# rSwitch FreeSWITCH (installed by installer/lib/freeswitch.sh)
+[Unit]
+Description=FreeSWITCH (rSwitch)
+# The engine (rswitch-api, under supervisor) serves the directory and the ACLs
+# through mod_xml_curl, fetched once at load. Started before it, FreeSWITCH falls
+# back to acl.conf.xml's deny-all lists and refuses carriers and IP-auth phones
+# until a reloadacl -- so after a reboot it waits for the engine (bounded).
+After=network-online.target mysql.service redis-server.service supervisor.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=freeswitch
+Group=freeswitch
+# Read by conf/vars.xml via printenv: IPs, ports, ESL password, xml_curl secret/URL.
+EnvironmentFile=/etc/default/rswitch-freeswitch
+ExecStartPre=-/bin/sh -c 'for i in $$(seq 1 60); do curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:8001/api/health && exit 0; sleep 1; done; echo "rswitch engine not up after 60 s; starting anyway" >&2'
+TimeoutStartSec=180
+ExecStart=/usr/local/freeswitch/bin/freeswitch -nonat -nf -nc -conf /etc/freeswitch -log /var/log/freeswitch -db /var/lib/freeswitch/db -sounds /usr/share/freeswitch/sounds
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=100000
+LimitCORE=infinity
+# Real-time media: let FreeSWITCH raise its own scheduling priority.
+AmbientCapabilities=CAP_SYS_NICE CAP_NET_BIND_SERVICE
+IOSchedulingClass=realtime
+
+[Install]
+WantedBy=multi-user.target

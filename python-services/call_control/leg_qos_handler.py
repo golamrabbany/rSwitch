@@ -14,7 +14,7 @@ import logging
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.rtp_qos import read_rtp_qos
 
 logger = logging.getLogger(__name__)
@@ -23,13 +23,13 @@ logger = logging.getLogger(__name__)
 class LegQosHandler:
     """Records the carrier-leg RTP quality for a completed call."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
             logger.warning(f"LegQos handler error: {e}", exc_info=True)
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         cdr_uuid = await agi.get_variable("CDR_UUID")
         if not cdr_uuid:
             # Expected when the trunk leg never carried a CDR (e.g. rejected

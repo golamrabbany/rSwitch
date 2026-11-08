@@ -21,6 +21,7 @@ Flow:
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime
@@ -31,7 +32,7 @@ import redis as redis_lib
 from sqlalchemy import text, func
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.dialstring import sip_user, trunk
 from billing.number_format import (
     normalize_bd_msisdn,
@@ -89,10 +90,25 @@ def _get_redis() -> redis_lib.Redis:
     return redis_lib.Redis(connection_pool=_redis_pool)
 
 
+
+_SIP_USER = re.compile(r"[A-Za-z0-9_.+-]{1,64}")
+
+
+async def callee_registered(conn, extension: str) -> bool:
+    """True if the SIP account `extension` has a live registration on the phone
+    profile. FreeSWITCH's `sofia_contact` replies with the contact, or with
+    error/user_not_registered (Asterisk kept this in ps_contacts)."""
+    if not _SIP_USER.fullmatch(extension or ""):
+        return False
+    from shared.config import get_settings
+    reply = await conn.api(f"sofia_contact internal/{extension}@{get_settings().fs_domain}")
+    reply = (reply or "").strip()
+    return bool(reply) and not reply.startswith("error/")
+
 class OutboundCallHandler:
     """Handles outbound call routing decisions via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
@@ -110,7 +126,7 @@ class OutboundCallHandler:
             except Exception as e:
                 logger.debug(f"mark_call_rejected failed: {e}")
 
-    async def _reject(self, agi: AgiConnection, session: Session, reason: str, *,
+    async def _reject(self, agi: CallConnection, session: Session, reason: str, *,
                       caller: str = "", callee: str = "", src_ip: str = "",
                       user_agent: str = "", sip_id=None, user_id=None,
                       reseller_id=None) -> None:
@@ -158,7 +174,7 @@ class OutboundCallHandler:
         await agi.set_variable("ROUTE_ACTION", "REJECT")
         await agi.set_variable("ROUTE_REJECT_REASON", reason)
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         channel = agi.get_channel()
         extension = agi.get_extension()
         caller_id = agi.get_caller_id()
@@ -304,8 +320,8 @@ class OutboundCallHandler:
             bill_sip_id = chosen.sip_id
             random_cli_num = chosen.caller_id_number
             await agi.verbose(f"rSwitch: Random CLI {random_cli_num} billed to user {bill_uid}")
-            # Publish the presented CLI keyed by the Asterisk channel uniqueid so
-            # the AMI live-calls feed can show the random CLI (per policy) instead
+            # Publish the presented CLI keyed by the channel uniqueid so
+            # the live-calls feed can show the random CLI (per policy) instead
             # of the originating device. Short TTL — only needed during the call.
             try:
                 _ast_uid = await agi.get_variable("CHANNEL(uniqueid)")
@@ -503,11 +519,8 @@ class OutboundCallHandler:
                                    user_id=row.uid, reseller_id=row.parent_id)
                 return
 
-            # Check if callee is registered (has contact in ps_contacts)
-            contact = session.execute(
-                text("SELECT id FROM ps_contacts WHERE endpoint = :ext LIMIT 1"),
-                {"ext": extension},
-            ).first()
+            # Is the callee registered right now? (FreeSWITCH's live contact)
+            contact = await callee_registered(agi, extension)
 
             # Create CDR regardless of registration status
             cdr_uuid = str(uuid.uuid4())
@@ -703,7 +716,7 @@ class OutboundCallHandler:
                 )
                 return
 
-        # Drop any unreachable failover candidates so Asterisk's Dial doesn't
+        # Drop any unreachable failover candidates so the bridge doesn't
         # blackhole into them either.
         remaining = [r for r in remaining if ami.is_trunk_available(_ep(r))]
 

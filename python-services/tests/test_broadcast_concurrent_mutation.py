@@ -4,12 +4,13 @@ The await in _broadcast yields control, so a WebSocket client can join or leave
 while the loop is running. Iterating the live set raised
 "RuntimeError: Set changed size during iteration", which killed the calling task
 -- an _on_new_channel that died there never registered its call, so the row went
-missing from Active Calls entirely.
+missing from Active Calls entirely. (Found in the AMI listener; FsMonitor keeps
+the same contract.)
 """
 
 import asyncio
 
-from monitoring.ami_listener import AMIListener
+from monitoring.fs_monitor import FsMonitor
 
 
 class _MutatingClient:
@@ -36,7 +37,8 @@ class _QuietClient:
 
 
 def _listener_with(clients):
-    listener = AMIListener.__new__(AMIListener)  # no __init__: needs no AMI connection
+    listener = FsMonitor(trunk_lookup=lambda ip: None, client_lookup=lambda s: "",
+                         cli_lookup=lambda u, l: None)
     listener._ws_clients = set(clients)
     return listener
 

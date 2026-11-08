@@ -7,6 +7,7 @@ uac_cancel.xml          phone call cancelled by the caller while ringing
 uas_503.xml             carrier that rejects every INVITE with 503
 uas_480.xml             carrier that answers 480 (no answer; RG's carrier sends cause 19 this way)
 uac_call_trunk.xml      a carrier placing a call inbound: like uac_call, no digest challenge
+uas_answer_dtmf1.xml    callee answers, then presses 1 (RFC 2833) after 3 s: broadcast surveys
 """
 
 from pathlib import Path
@@ -93,4 +94,10 @@ answered_tail = uac[uac.index('  <recv response="100" optional="true"/>\n  <recv
 trunk_call = (uac[:first_invite_end] + answered_tail).replace('name="uac_call"', 'name="uac_call_trunk"')
 trunk_call = trunk_call.replace("CSeq: 2 ACK", "CSeq: 1 ACK").replace("CSeq: 3 BYE", "CSeq: 2 BYE")
 (HERE / "uac_call_trunk.xml").write_text(trunk_call)
-print("generated 5 scenarios")
+# Survey callee: no tone stream, just the RFC 2833 digit from SIPp's bundled pcap.
+stream = '  <nop><action><exec rtp_stream="/scenarios/tone_ulaw.wav,-1,0"/></action></nop>\n'
+assert stream in answer
+dtmf = answer.replace(stream, '  <pause milliseconds="3000"/>\n'
+                      '  <nop><action><exec play_pcap_audio="/usr/share/sip-tester/dtmf_2833_1.pcap"/></action></nop>\n')
+(HERE / "uas_answer_dtmf1.xml").write_text(dtmf.replace('name="uas_answer"', 'name="uas_answer_dtmf1"'))
+print("generated 6 scenarios")

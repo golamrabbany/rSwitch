@@ -6,6 +6,7 @@
  *
  *   php docker/sipp/e2e_fixture.php up <carrier_ip> <carrier503_ip>   prints shell assignments
  *   php docker/sipp/e2e_fixture.php balance <amount>                 sets the test client's balance
+ *   php docker/sipp/e2e_fixture.php broadcast <simple|survey> <ring_timeout>   one-number broadcast
  *   php docker/sipp/e2e_fixture.php down                             removes everything it created
  *
  * Everything is isolated from real data: destination prefix 999 (untouched by BD
@@ -55,6 +56,12 @@ if ($action === 'up') {
         foreach ([[$resellerRates, '0.010000'], [$clientRates, '0.020000']] as [$group, $perMinute]) {
             Rate::factory()->create([
                 'rate_group_id' => $group->id, 'prefix' => '999', 'destination' => 'E2E test',
+                'rate_per_minute' => $perMinute, 'min_duration' => 0, 'billing_increment' => 1,
+            ]);
+            // Phone-to-phone: the engine's rate gate runs before its P2P check, so a
+            // dialled SIP username (777xxxx) must match a rate to reach it (as on RG).
+            Rate::factory()->create([
+                'rate_group_id' => $group->id, 'prefix' => '777', 'destination' => 'E2E P2P',
                 'rate_per_minute' => $perMinute, 'min_duration' => 0, 'billing_increment' => 1,
             ]);
         }
@@ -134,6 +141,40 @@ if ($action === 'balance') {
     exit(0);
 }
 
+if ($action === 'broadcast') {
+    // A one-number broadcast to 99912345 for the test client, voice file e2e_voice
+    // (run-e2e.sh writes e2e_voice.wav into the voice volume).
+    $s = state($statePath);
+    [$type, $ringTimeout] = [$argv[2] ?? 'simple', (int) ($argv[3] ?? 30)];
+    $client = User::findOrFail($s['users'][0]);
+    $admin = User::where('role', 'super_admin')->orderBy('id')->firstOrFail();
+    $voiceId = $s['voice_file'] ?? DB::table('voice_files')->insertGetId([
+        'user_id' => $client->id, 'name' => 'E2E voice', 'original_filename' => 'e2e.wav',
+        'file_path' => 'e2e/e2e.wav', 'format' => 'wav', 'file_path_asterisk' => 'e2e_voice',
+        'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $survey = $type === 'survey' ? json_encode(['version' => 2, 'questions' => [[
+        'type' => 'question', 'key' => 'q1', 'voice_file_path' => 'e2e_voice',
+        'max_digits' => 1, 'timeout' => 8, 'max_retries' => 0, 'options' => ['1' => 'yes'],
+    ]]]) : null;
+    $bid = DB::table('broadcasts')->insertGetId([
+        'user_id' => $client->id, 'created_by' => $admin->id, 'name' => "E2E {$type}",
+        'type' => $type, 'phone_list_type' => 'manual', 'voice_file_id' => $voiceId,
+        'sip_account_id' => $s['sip_accounts'][0], 'caller_id_number' => '0960',
+        'max_concurrent' => 5, 'retry_attempts' => 0, 'retry_delay' => 60, 'ring_timeout' => $ringTimeout,
+        'survey_config' => $survey, 'status' => 'queued', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $nid = DB::table('broadcast_numbers')->insertGetId([
+        'broadcast_id' => $bid, 'phone_number' => '99912345', 'status' => 'pending',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $s['voice_file'] = $voiceId;
+    $s['broadcasts'][] = $bid;
+    file_put_contents($statePath, json_encode($s));
+    echo "BROADCAST_ID={$bid}\nNUMBER_ID={$nid}\n";
+    exit(0);
+}
+
 if ($action === 'down') {
     $s = state($statePath);
     if (! $s) {
@@ -149,6 +190,9 @@ if ($action === 'down') {
     }
 
     DB::transaction(function () use ($s) {
+        DB::table('broadcast_numbers')->whereIn('broadcast_id', $s['broadcasts'] ?? [])->delete();
+        DB::table('broadcasts')->whereIn('id', $s['broadcasts'] ?? [])->delete();
+        DB::table('voice_files')->where('id', $s['voice_file'] ?? 0)->delete();
         DB::table('call_records')->whereIn('user_id', $s['users'])
             ->where('call_start', '>=', now()->subDay())->delete();
         DB::table('transactions')->whereIn('user_id', $s['users'])->delete();
