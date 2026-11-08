@@ -51,7 +51,7 @@ class ForwardCallHandler:
             return
 
         # Check if forwarding to SIP (internal) or trunk (external)
-        is_trunk_forward = "@trunk-" in dial_string
+        is_trunk_forward = dialstring_trunk_id(dial_string) is not None
 
         if not is_trunk_forward:
             # SIP-to-SIP forward — no billing CDR needed
