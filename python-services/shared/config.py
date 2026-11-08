@@ -17,6 +17,18 @@ class Settings(BaseSettings):
     asterisk_ami_secret: str = "admin"
     listen_token_secret: str = ""
 
+    # FreeSWITCH (replaces Asterisk). Inbound ESL is used by the trunk-leg listener;
+    # FreeSWITCH connects OUT to engine_esl_host:engine_esl_port for every call.
+    fs_esl_host: str = "freeswitch"
+    fs_esl_port: int = 8021
+    fs_esl_password: str = "ClueCon"
+    fs_domain: str = "rswitch.local"
+    fs_xml_secret: str = ""
+    engine_esl_host: str = "127.0.0.1"
+    engine_esl_port: int = 8084
+    recording_path: str = "/var/spool/rswitch/recording"
+    sounds_path: str = "/usr/share/freeswitch/sounds/rswitch"
+
     # App
     debug: bool = False
     log_level: str = "info"

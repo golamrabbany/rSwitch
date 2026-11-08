@@ -77,6 +77,11 @@ class AgiConnection:
     def get_unique_id(self) -> str:
         return self.env.get("agi_uniqueid", "")
 
+    def get_sip_username(self) -> Optional[str]:
+        """SIP account from the PJSIP channel name (PJSIP/username-uniqueid)."""
+        match = re.match(r"PJSIP/([^-]+)", self.get_channel())
+        return match.group(1) if match else None
+
     def get_context(self) -> str:
         return self.env.get("agi_context", "")
 
