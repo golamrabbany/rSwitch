@@ -150,8 +150,10 @@ class CallEndHandler:
         # costing a second AGI round-trip.
         cust = await read_rtp_qos(agi, "CUST")
 
-        # 5. Update CDR
-        session.execute(
+        # 5. Update CDR -- once. The flow, the leg listener and the hash sweep can
+        # each try to finalise the same CDR; only the first UPDATE may win, or the
+        # status reset below would let charge_call bill the call a second time.
+        result = session.execute(
             text("""
                 UPDATE call_records SET
                     call_end = NOW(),
@@ -167,7 +169,7 @@ class CallEndHandler:
                     rtp_cust_rx_jitter = :cust_rx_jitter,
                     rtp_cust_rtt = :cust_rtt,
                     rtp_cust_rx_mes = :cust_rx_mes
-                WHERE uuid = :uuid
+                WHERE uuid = :uuid AND call_end IS NULL
             """),
             {
                 "uuid": cdr_uuid,
@@ -186,6 +188,9 @@ class CallEndHandler:
             },
         )
         session.commit()
+        if getattr(result, "rowcount", 1) == 0:
+            logger.info(f"CDR {cdr_uuid}: already finalised; not finalising or billing again")
+            return
 
         logger.info(
             f"CDR {cdr_uuid}: {disposition} duration={duration}s "
