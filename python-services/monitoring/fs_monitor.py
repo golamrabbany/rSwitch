@@ -203,7 +203,10 @@ class FsMonitor:
         while self._started:
             await asyncio.sleep(_SNAPSHOT_SECONDS)
             if self._ws_clients:
-                await self._broadcast_snapshot()
+                try:
+                    await self._broadcast_snapshot()
+                except Exception as e:  # one failure must not end the self-correction
+                    logger.warning(f"periodic snapshot failed: {e}")
 
     # --- events -------------------------------------------------------------------
 

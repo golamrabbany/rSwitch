@@ -181,3 +181,25 @@ async def test_dead_websocket_is_dropped(mon):
     m.register_client(Dead())
     await replay(m, "outbound_busy")
     assert len(m._ws_clients) == 1
+
+
+async def test_periodic_snapshot_survives_an_exception(monkeypatch):
+    # The AMI listener caught errors in its 10 s self-correcting snapshot; one
+    # exception must not stop it for the rest of the process.
+    import monitoring.fs_monitor as fsm
+    m = FsMonitor(trunk_lookup=lambda ip: None, client_lookup=lambda s: "", cli_lookup=lambda u, l: None)
+    m._started = True
+    m.register_client(FakeWs())
+    monkeypatch.setattr(fsm, "_SNAPSHOT_SECONDS", 0)
+    calls = {"n": 0}
+
+    async def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        if calls["n"] >= 3:
+            m._started = False
+
+    m._broadcast_snapshot = flaky
+    await m._periodic_snapshot()
+    assert calls["n"] >= 3
