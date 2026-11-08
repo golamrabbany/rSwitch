@@ -66,10 +66,11 @@ DB_HOST=$(get DB_HOST "$LARAVEL_ENV"); DB_PORT=$(get DB_PORT "$LARAVEL_ENV")
 DB_NAME=$(get DB_DATABASE "$LARAVEL_ENV")
 app_sql() { MYSQL_PWD=$(get DB_PASSWORD "$LARAVEL_ENV") mysql -h "${DB_HOST:-127.0.0.1}" -P "${DB_PORT:-3306}" \
     -u "$(get DB_USERNAME "$LARAVEL_ENV")" "$DB_NAME" -N -B -e "$1" 2>/dev/null; }
-read -r ENG_USER ENG_PASS ENG_HOST ENG_PORT < <(python3 - "$(get DATABASE_URL "$ENGINE_ENV")" <<'PY'
-import sys
+# The URL (it holds the engine's DB password) goes through the environment, not argv.
+read -r ENG_USER ENG_PASS ENG_HOST ENG_PORT < <(RSWITCH_DB_URL="$(get DATABASE_URL "$ENGINE_ENV")" python3 - <<'PY'
+import os
 from urllib.parse import urlsplit, unquote
-u = urlsplit(sys.argv[1])
+u = urlsplit(os.environ["RSWITCH_DB_URL"])
 print(unquote(u.username or "-"), unquote(u.password or "-"), u.hostname or "127.0.0.1", u.port or 3306)
 PY
 )

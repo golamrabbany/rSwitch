@@ -94,7 +94,8 @@ inside 'set -e
   echo new > VERSION && git commit -qam new
   printf "APP_NAME=rSwitch\nDB_HOST=fs-cutover-db\nDB_PORT=3306\nDB_DATABASE=rswitch\nDB_USERNAME=rswitch\nDB_PASSWORD=apppw\nAMI_SECRET=old\n" > .env
   printf "DATABASE_URL=mysql+pymysql://python_svc:pypw@fs-cutover-db:3306/rswitch\nASTERISK_AMI_SECRET=old\n" > python-services/.env
-  python3 -m venv python-services/venv && python-services/venv/bin/pip install -q kombu==5.6.2' >/dev/null 2>&1 \
+  python3 -m venv python-services/venv && python-services/venv/bin/pip install -q kombu==5.6.2
+  chown -R www-data:www-data /var/www/rswitch   # as on RG: root must not run git in it' >/dev/null 2>&1 \
   && pass "app dir under git, tag pre-freeswitch-cutover" || fail "app dir setup"
 
 echo "--- before the window"

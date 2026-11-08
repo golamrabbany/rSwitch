@@ -65,9 +65,14 @@ cat "$APP/python-services/.env.pre-freeswitch" > "$APP/python-services/.env"
 
 step "App code back to pre-freeswitch-cutover"
 if [[ -d "$APP/.git" ]]; then
-    git -C "$APP" rev-parse -q --verify refs/tags/pre-freeswitch-cutover >/dev/null
-    git -C "$APP" checkout -q -f pre-freeswitch-cutover
-    echo "app at $(git -C "$APP" describe --tags --always)"
+    # As the repo's owner (www-data on RG), never as root: git refuses a repo
+    # owned by someone else ("dubious ownership"), and root must not run hooks
+    # or config from a tree the web user can write. Hooks are disabled too.
+    owner=$(stat -c %U "$APP/.git")
+    rgit() { sudo -u "$owner" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$APP" "$@"; }
+    rgit rev-parse -q --verify refs/tags/pre-freeswitch-cutover >/dev/null
+    rgit checkout -q -f pre-freeswitch-cutover
+    echo "app at $(rgit describe --tags --always)"
 elif [[ -s "$SNAP/app.tgz" ]]; then
     tar xzf "$SNAP/app.tgz" -C "$APP"
     echo "app restored from $SNAP/app.tgz"

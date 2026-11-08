@@ -67,8 +67,9 @@ cat /root/fs-cutover-snapshot/asterisk-packages.txt   # expect: asterisk=1:20.6.
 **1.6 Tag the deployed app** (rollback returns to this).
 
 ```bash
-cd /var/www/rswitch && git status --short | head      # must be empty; commit or save prod edits first
-git tag -f pre-freeswitch-cutover
+# As the repo owner (git refuses a www-data-owned repo when run as root).
+cd /var/www/rswitch && sudo -u www-data git status --short    # must be empty; commit or save prod edits first
+sudo -u www-data git tag -f pre-freeswitch-cutover
 ```
 
 If `/var/www/rswitch` is not a git checkout, the snapshot already saved
