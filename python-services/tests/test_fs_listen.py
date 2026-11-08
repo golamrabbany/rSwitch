@@ -7,6 +7,7 @@ frame and feeds the existing ListenSessionManager, so the browser protocol
 """
 
 import asyncio
+import time
 
 import pytest
 
@@ -31,7 +32,9 @@ class Browser:
 class FsSocket:
     """The audio WebSocket as FreeSWITCH's mod_audio_stream drives it."""
 
-    def __init__(self, frames, token="s3cret"):
+    def __init__(self, frames, token=None, stream_id="s1"):
+        if token is None:
+            token = fs_listen.stream_token("s3cret", stream_id, now=int(time.time()))
         self.query_params = {"token": token}
         self._msgs = [{"type": "websocket.receive", "text": '{"meta":1}'}]
         self._msgs += [{"type": "websocket.receive", "bytes": f} for f in frames]
@@ -119,8 +122,11 @@ async def test_teardown_stops_stream_not_call(mgr):
                                  ws_base="ws://python-api:8000", secret="s3cret")
     await mgr.teardown("sess")
     await asyncio.sleep(0)
-    assert esl.commands[0] == ("uuid_audio_stream call-1 start "
-                               "ws://python-api:8000/ws/fs-audio/s1?token=s3cret stereo 8k")
+    start = esl.commands[0]
+    assert start.startswith("uuid_audio_stream call-1 start ws://python-api:8000/ws/fs-audio/s1?token=")
+    assert start.endswith(" stereo 8k")
+    # The long-lived secret never appears in the URL (it would land in access logs).
+    assert "s3cret" not in start
     assert esl.commands[-1] == "uuid_audio_stream call-1 stop"
     assert not any(c.startswith(("uuid_kill", "hupall", "uuid_transfer")) for c in esl.commands)
 
@@ -131,3 +137,34 @@ async def test_unsafe_ids_are_refused(mgr):
         await fs_listen.start_stream(esl, mgr, caller_uuid="call-1 stop", stream_id="s1",
                                      ws_base="ws://x", secret="s")
     assert esl.commands == []
+
+
+
+# --- per-stream, short-lived audio tokens ------------------------------------------
+# The URL ends up in uvicorn's access log (and FreeSWITCH's command log), so it
+# carries a token valid for one stream for 30 s, never the secret itself.
+
+def test_token_round_trip():
+    tok = fs_listen.stream_token("k", "s1", now=1000)
+    assert fs_listen.verify_stream_token(tok, "k", "s1", now=1010)
+
+
+def test_token_expires():
+    tok = fs_listen.stream_token("k", "s1", now=1000)
+    assert not fs_listen.verify_stream_token(tok, "k", "s1", now=1031)
+
+
+def test_token_is_bound_to_its_stream():
+    tok = fs_listen.stream_token("k", "s1", now=1000)
+    assert not fs_listen.verify_stream_token(tok, "k", "s2", now=1001)
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "1000.", ".dead", "x.y", "1000.00"])
+def test_malformed_tokens_rejected(bad):
+    assert not fs_listen.verify_stream_token(bad, "k", "s1", now=1000)
+
+
+async def test_valid_token_for_unknown_stream_rejected(mgr):
+    ws = FsSocket([], stream_id="ghost")
+    await fs_listen.handle_audio_ws(ws, "ghost", mgr, secret="s3cret")
+    assert ws.close_code == 4401 and not ws.accepted
