@@ -209,24 +209,34 @@ class EslConnection:
     async def _read_message(self) -> Optional[dict[str, str]]:
         if self._eof:
             return None
-        try:
-            raw = await self.reader.readuntil(b"\n\n")
-        except (asyncio.IncompleteReadError, ConnectionResetError, asyncio.LimitOverrunError):
+        msg = await read_message(self.reader)
+        if msg is None:
             self._eof = True
+        return msg
+
+
+async def read_message(reader: asyncio.StreamReader) -> Optional[dict[str, str]]:
+    """Read one ESL message (header block + optional body); None on EOF.
+
+    A text/event-plain body is parsed into headers["_event"]; any other body is
+    kept as text in headers["_body"].
+    """
+    try:
+        raw = await reader.readuntil(b"\n\n")
+    except (asyncio.IncompleteReadError, ConnectionResetError, asyncio.LimitOverrunError):
+        return None
+    headers = _parse_block(raw.decode("utf-8", "replace"))
+    length = headers.get("Content-Length")
+    if length:
+        try:
+            body = await reader.readexactly(int(length))
+        except (asyncio.IncompleteReadError, ConnectionResetError, ValueError):
             return None
-        headers = _parse_block(raw.decode("utf-8", "replace"))
-        length = headers.get("Content-Length")
-        if length:
-            try:
-                body = await self.reader.readexactly(int(length))
-            except (asyncio.IncompleteReadError, ConnectionResetError):
-                self._eof = True
-                return None
-            if headers.get("Content-Type") == "text/event-plain":
-                headers["_event"] = _parse_block(body.decode("utf-8", "replace"))
-            else:
-                headers["_body"] = body.decode("utf-8", "replace")
-        return headers
+        if headers.get("Content-Type") == "text/event-plain":
+            headers["_event"] = _parse_block(body.decode("utf-8", "replace"))
+        else:
+            headers["_body"] = body.decode("utf-8", "replace")
+    return headers
 
 
 def sound_path(name: str) -> str:

@@ -1,0 +1,226 @@
+"""Call flows: what docker/asterisk/conf/extensions.conf did, run by the engine.
+
+FreeSWITCH's XML dialplan is evaluated before the call runs, so it cannot branch
+on variables the routing handler sets mid-call. The dialplan therefore hands
+every call to the engine (`socket ... async full`) and the branching lives here:
+
+    [from-internal]  -> run_outbound()
+    [from-trunk]     -> run_inbound()
+    [hangup-handler] -> finish()
+
+Each step below names the extensions.conf line it replaces. The handlers are the
+same classes the AGI server used; only the transport underneath changed.
+"""
+
+import logging
+import re
+import time
+from typing import Optional
+
+from call_control.call_end_handler import CallEndHandler
+from call_control.dialstring import trunk_id
+from call_control.forward_handler import ForwardCallHandler
+from call_control.fs_identity import trunk_endpoint_for_ip
+from call_control.fs_vars import dial_status
+from call_control.inbound_handler import InboundCallHandler
+from call_control.outbound_handler import OutboundCallHandler
+from shared.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+_outbound = OutboundCallHandler()
+_inbound = InboundCallHandler()
+_forward = ForwardCallHandler()
+_call_end = CallEndHandler()
+
+_SOUND_REJECT = "ss-noservice"
+_SOUND_ERROR = "an-error-has-occurred"
+# Equivalent of Set(JITTERBUFFER(adaptive)=default): adaptive, 60-200 ms.
+_JITTERBUFFER = "60:200"
+_FORWARD_TIMEOUT = "60"
+_SAFE_TOKEN = re.compile(r"[A-Za-z0-9+*#._-]+")
+
+
+def _sound(name: str) -> str:
+    return f"{get_settings().sounds_path.rstrip('/')}/{name}.wav"
+
+
+def _quoted(value: str) -> str:
+    """A value for a {var=...} block that cannot close the block or start a new target."""
+    cleaned = re.sub(r"['{}\[\]^\r\n]", "", value)
+    return f"'{cleaned}'"
+
+
+def _token(value: str) -> str:
+    return value if _SAFE_TOKEN.fullmatch(value) else _quoted(value)
+
+
+async def _var(conn, name: str) -> str:
+    return (await conn.get_variable(name)) or ""
+
+
+# --- outbound: [from-internal] -------------------------------------------------
+
+async def run_outbound(conn, session) -> None:
+    try:
+        # AGI(agi://.../route_outbound)
+        await _outbound.handle(conn, session)
+    except Exception as e:
+        # GotoIf($["${AGISTATUS}" != "SUCCESS"]?error)
+        logger.error(f"route_outbound failed for {conn.get_unique_id()}: {e}", exc_info=True)
+        await _play_error(conn)
+        return await finish(conn, session)
+
+    action = await _var(conn, "ROUTE_ACTION")
+    if action == "REJECT":
+        await _play_reject(conn)
+        return await finish(conn, session)
+
+    cli_num = await _var(conn, "ROUTE_CLI_NUM")
+    cli_name = await _var(conn, "ROUTE_CLI_NAME")
+    timeout = await _var(conn, "ROUTE_DIAL_TIMEOUT")
+    await _maybe_record(conn)
+
+    if action == "DIAL_INTERNAL":
+        # (internal) ... Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT)
+        await dial(conn, await _var(conn, "ROUTE_DIAL_STRING"), timeout,
+                   trunk_leg=False, cli_num=cli_num, cli_name=cli_name)
+        return await finish(conn, session)
+
+    # Set(__CDR_UUID=...) + Dial(${ROUTE_DIAL_STRING},...,gTb(set-jb^s^1))
+    status = await dial(conn, await _var(conn, "ROUTE_DIAL_STRING"), timeout,
+                        trunk_leg=True, cli_num=cli_num, cli_name=cli_name)
+    failover = await _var(conn, "ROUTE_FAILOVER")
+    # GotoIf(DIALSTATUS = ANSWER ?done) / GotoIf(ROUTE_FAILOVER = "" ?done).
+    # A cancelled caller has no channel left to dial from (Asterisk had already
+    # left the dialplan for the hangup handler), so CANCEL ends the call too.
+    if status not in ("ANSWER", "CANCEL") and failover:
+        logger.info(f"{conn.get_unique_id()}: primary trunk failed ({status}), trying failover")
+        await dial(conn, failover, timeout, trunk_leg=True, cli_num=cli_num, cli_name=cli_name)
+    await finish(conn, session)
+
+
+# --- inbound: [from-trunk] -----------------------------------------------------
+
+async def run_inbound(conn, session) -> None:
+    # Set(TRUNK_ENDPOINT=${CHANNEL(pjsip,endpoint)}): Asterisk named the endpoint
+    # that matched the source IP; FreeSWITCH gives us the IP, so match it here.
+    ip = conn.channel_vars.get("variable_sip_network_ip", "")
+    endpoint = trunk_endpoint_for_ip(session, ip) if ip else None
+    await conn.set_variable("TRUNK_ENDPOINT", endpoint or "")
+
+    try:
+        await _inbound.handle(conn, session)
+    except Exception as e:
+        logger.error(f"route_inbound failed for {conn.get_unique_id()}: {e}", exc_info=True)
+        await _play_error(conn)
+        return await finish(conn, session)
+
+    if await _var(conn, "ROUTE_ACTION") == "REJECT":
+        await _play_reject(conn)
+        return await finish(conn, session)
+
+    await _maybe_record(conn)
+    # Set(JITTERBUFFER(adaptive)=default) on the caller (carrier) leg.
+    await conn.execute("jitterbuffer", _JITTERBUFFER)
+    # Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT) -- no b(set-jb) here, so
+    # the dialled leg is not a QoS-tracked trunk leg (same as Asterisk).
+    status = await dial(conn, await _var(conn, "ROUTE_DIAL_STRING"),
+                        await _var(conn, "ROUTE_DIAL_TIMEOUT"), trunk_leg=False)
+
+    if status != "ANSWER" and await _should_forward(conn, status):
+        # (forward) AGI(.../forward_call); swap in the forward's CDR; Dial(...,60,gT)
+        await _forward.handle(conn, session)
+        forward_cdr = await _var(conn, "FORWARD_CDR_UUID")
+        if forward_cdr:
+            await conn.set_variable("CDR_UUID", forward_cdr)
+        forward_dial = await _var(conn, "FORWARD_DIAL_STRING")
+        if forward_dial:
+            await dial(conn, forward_dial, _FORWARD_TIMEOUT,
+                       trunk_leg=trunk_id(forward_dial) is not None)
+    await finish(conn, session)
+
+
+async def _should_forward(conn, status: str) -> bool:
+    if await _var(conn, "FORWARD_ENABLED") != "1":
+        return False
+    kind = await _var(conn, "FORWARD_TYPE")
+    return (
+        (kind == "cfnr" and status == "NOANSWER")
+        or (kind == "cfb" and status == "BUSY")
+        or (kind == "cfnr_cfb" and status in ("NOANSWER", "BUSY"))
+    )
+
+
+# --- shared steps --------------------------------------------------------------
+
+async def dial(conn, dial_string: str, timeout, *, trunk_leg: bool,
+               cli_num: str = "", cli_name: str = "") -> str:
+    """Bridge to dial_string. Sets DIALSTATUS and DIALEDTIME; returns DIALSTATUS."""
+    leg_vars = []
+    if trunk_leg:
+        cdr_uuid = await _var(conn, "CDR_UUID")
+        if cdr_uuid:
+            # Set(__CDR_UUID=...): the trunk leg's hangup event carries it to leg_events.
+            leg_vars.append(f"CDR_UUID={_token(cdr_uuid)}")
+        leg_vars.append("rswitch_leg=trunk")
+        # b(set-jb^s^1): adaptive jitter buffer on the carrier leg.
+        leg_vars.append(f"jitterbuffer_msec={_JITTERBUFFER}")
+    if cli_num:
+        leg_vars.append(f"origination_caller_id_number={_token(cli_num)}")
+        leg_vars.append(f"origination_caller_id_name={_quoted(cli_name or cli_num)}")
+    if timeout:
+        leg_vars.append(f"leg_timeout={_token(str(timeout))}")
+    target = "{" + ",".join(leg_vars) + "}" + dial_string if leg_vars else dial_string
+
+    started = time.monotonic()
+    await conn.execute("bridge", target)
+    elapsed = time.monotonic() - started
+
+    status = dial_status(conn.channel_vars.get("variable_originate_disposition", ""))
+    await conn.set_variable("DIALSTATUS", status)
+    # DIALEDTIME: how long Dial() ran (ring + talk), excluding routing time.
+    await conn.set_variable("DIALEDTIME", str(int(elapsed)))
+    return status
+
+
+async def finish(conn, session) -> None:
+    """Hangup() then [hangup-handler]: finalise the CDR once the channel is gone."""
+    await conn.execute("hangup")
+    await conn.wait_for_hangup()
+
+    if await _var(conn, "DIALSTATUS") == "ANSWER":
+        # ANSWEREDTIME: talk time, whole seconds, truncated like Asterisk.
+        await conn.set_variable("ANSWEREDTIME", await _var(conn, "CALL_BILLSEC") or "0")
+    else:
+        await conn.set_variable("ANSWEREDTIME", "")
+
+    # GotoIf($["${CDR_UUID}" = ""]?done)
+    if await _var(conn, "CDR_UUID"):
+        await _call_end.handle(conn, session)
+
+
+async def _maybe_record(conn) -> None:
+    # ExecIf(RECORD_CALL = 1 ? MixMonitor(.../${CDR_UUID}.wav,b)) -- 'b': only while bridged.
+    if await _var(conn, "RECORD_CALL") != "1":
+        return
+    cdr_uuid = await _var(conn, "CDR_UUID")
+    if not cdr_uuid or not _SAFE_TOKEN.fullmatch(cdr_uuid):
+        logger.warning(f"{conn.get_unique_id()}: RECORD_CALL set without a usable CDR_UUID")
+        return
+    await conn.execute("set", "RECORD_BRIDGE_REQ=true")
+    path = f"{get_settings().recording_path.rstrip('/')}/{cdr_uuid}.wav"
+    await conn.execute("record_session", path)
+
+
+async def _play_reject(conn) -> None:
+    # (reject) Answer() / Wait(0.5) / Playback(ss-noservice) / Hangup()
+    await conn.execute("answer")
+    await conn.execute("sleep", "500")
+    await conn.execute("playback", _sound(_SOUND_REJECT))
+
+
+async def _play_error(conn) -> None:
+    # (error) Answer() / Playback(an-error-has-occurred) / Hangup()
+    await conn.execute("answer")
+    await conn.execute("playback", _sound(_SOUND_ERROR))

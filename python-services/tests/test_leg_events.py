@@ -1,0 +1,62 @@
+"""Trunk-leg RTP stats arrive as the trunk leg's own CHANNEL_HANGUP_COMPLETE event
+(an inbound ESL subscription), replacing Asterisk's [set-jb] -> [leg-qos] push."""
+
+import pytest
+
+from call_control import leg_events
+
+
+class Recorder:
+    def __init__(self):
+        self.conns = []
+
+    async def handle(self, conn, session):
+        self.conns.append(conn)
+
+
+@pytest.fixture
+def leg_qos(monkeypatch):
+    r = Recorder()
+    monkeypatch.setattr(leg_events, "_leg_qos", r)
+    return r
+
+
+def trunk_event(**extra):
+    return {"Event-Name": "CHANNEL_HANGUP_COMPLETE", "variable_CDR_UUID": "u1",
+            "variable_rswitch_leg": "trunk", "variable_answer_epoch": "1794121225",
+            "variable_rtp_audio_in_media_packet_count": "251", **extra}
+
+
+async def test_trunk_leg_event_updates_cdr(leg_qos):
+    await leg_events.handle_leg_event(trunk_event(), lambda: None)
+    assert len(leg_qos.conns) == 1
+    assert await leg_qos.conns[0].get_variable("CDR_UUID") == "u1"
+
+
+async def test_non_trunk_leg_ignored(leg_qos):
+    await leg_events.handle_leg_event(trunk_event(variable_rswitch_leg=""), lambda: None)
+    assert leg_qos.conns == []
+
+
+@pytest.mark.parametrize("answer_epoch", ["0", ""])
+async def test_unanswered_failover_leg_ignored(leg_qos, answer_epoch):
+    # A failed primary leg carries the same CDR_UUID; its empty stats must not
+    # overwrite the answering leg's.
+    await leg_events.handle_leg_event(trunk_event(variable_answer_epoch=answer_epoch), lambda: None)
+    assert leg_qos.conns == []
+
+
+async def test_other_events_ignored(leg_qos):
+    await leg_events.handle_leg_event(trunk_event(**{"Event-Name": "CHANNEL_ANSWER"}), lambda: None)
+    assert leg_qos.conns == []
+
+
+async def test_session_is_closed(leg_qos):
+    closed = []
+
+    class S:
+        def close(self):
+            closed.append(True)
+
+    await leg_events.handle_leg_event(trunk_event(), S)
+    assert closed == [True]

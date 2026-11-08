@@ -88,9 +88,14 @@ async def lifespan(app: FastAPI):
     # Start Redis subscriber for Laravel events
     asyncio.create_task(_listen_laravel_events())
 
-    # Start FastAGI server for call control
-    from call_control.agi_server import start_agi_server
-    asyncio.create_task(start_agi_server("0.0.0.0", 4573))
+    # Call control: FreeSWITCH connects to the ESL server once per call
+    # (replaces FastAGI on 4573), and trunk-leg RTP stats arrive as hangup
+    # events on an inbound ESL subscription.
+    from call_control.esl_server import start_esl_server
+    from call_control.leg_events import run_leg_event_listener
+    call_settings = get_settings()
+    asyncio.create_task(start_esl_server(call_settings.engine_esl_host, call_settings.engine_esl_port))
+    asyncio.create_task(run_leg_event_listener())
 
     # Start the AudioSocket server for live-listen
     def _on_socket_close(as_uuid: str):

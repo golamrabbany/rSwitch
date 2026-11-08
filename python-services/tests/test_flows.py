@@ -1,0 +1,298 @@
+"""Call flows: the branching that lived in extensions.conf, now run by the engine.
+
+[from-internal] -> run_outbound, [from-trunk] -> run_inbound, [hangup-handler]
+-> finish. A FakeConn records every FreeSWITCH application the flow executes
+and answers each bridge with a scripted originate_disposition.
+"""
+
+import asyncio
+
+import pytest
+
+from call_control import flows
+
+
+class FakeConn:
+    def __init__(self, bridge_results=(), channel_vars=None, hangup_vars=None, bridge_seconds=0.0):
+        self.executed: list[tuple[str, str]] = []
+        self.local_vars: dict[str, str] = {}
+        self.channel_vars = {"Unique-ID": "a-1", "Caller-Destination-Number": "880171",
+                             "Caller-Caller-ID-Number": "1001",
+                             "variable_sip_network_ip": "10.246.31.4", **(channel_vars or {})}
+        self.route_action = None
+        self._bridges = list(bridge_results)
+        self._hangup_vars = hangup_vars or {}
+        self._bridge_seconds = bridge_seconds
+
+    # CallConnection surface the flows use
+    def get_unique_id(self):
+        return "a-1"
+
+    async def get_variable(self, name):
+        from call_control.fs_vars import translate
+        return translate(name, self.channel_vars, self.local_vars)
+
+    async def set_variable(self, name, value):
+        if name == "ROUTE_ACTION":
+            self.route_action = value
+        self.local_vars[name] = str(value)
+
+    async def execute(self, app, arg=""):
+        self.executed.append((app, arg))
+        if app == "bridge":
+            disposition = self._bridges.pop(0) if self._bridges else "SUCCESS"
+            self.channel_vars["variable_originate_disposition"] = disposition
+            if self._bridge_seconds:
+                await asyncio.sleep(self._bridge_seconds)
+        return {"Event-Name": "CHANNEL_EXECUTE_COMPLETE"}
+
+    async def wait_for_hangup(self, timeout=14400):
+        self.channel_vars.update(self._hangup_vars)
+        return {"Event-Name": "CHANNEL_HANGUP_COMPLETE", **self._hangup_vars}
+
+    def apps(self):
+        return [a for a, _ in self.executed]
+
+    def bridges(self):
+        return [arg for a, arg in self.executed if a == "bridge"]
+
+
+class Recorder:
+    """Stands in for a handler: sets the given variables, records the call."""
+
+    def __init__(self, sets=None, raises=None, delay=0.0):
+        self.sets = sets or {}
+        self.raises = raises
+        self.delay = delay
+        self.calls = 0
+        self.seen = {}
+
+    async def handle(self, conn, session):
+        self.calls += 1
+        self.seen = dict(conn.local_vars)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.raises:
+            raise self.raises
+        for k, v in self.sets.items():
+            await conn.set_variable(k, v)
+
+
+@pytest.fixture
+def handlers(monkeypatch):
+    h = {name: Recorder() for name in ("outbound", "inbound", "forward", "call_end")}
+    monkeypatch.setattr(flows, "_outbound", h["outbound"])
+    monkeypatch.setattr(flows, "_inbound", h["inbound"])
+    monkeypatch.setattr(flows, "_forward", h["forward"])
+    monkeypatch.setattr(flows, "_call_end", h["call_end"])
+    monkeypatch.setattr(flows, "trunk_endpoint_for_ip", lambda session, ip: "trunk-both-4")
+    return h
+
+
+TRUNK = "sofia/gateway/trunk-both-4/880171"
+FAILOVER = "sofia/gateway/trunk-both-7/880171"
+
+
+def outbound_route(**extra):
+    return {"ROUTE_ACTION": "DIAL", "ROUTE_DIAL_STRING": TRUNK, "ROUTE_DIAL_TIMEOUT": "60",
+            "ROUTE_CLI_NUM": "8809610", "ROUTE_CLI_NAME": "Acme", "CDR_UUID": "u1", **extra}
+
+
+# --- outbound ([from-internal]) ----------------------------------------------
+
+async def test_reject_plays_noservice(handlers):
+    handlers["outbound"].sets = {"ROUTE_ACTION": "REJECT"}
+    conn = FakeConn()
+    await flows.run_outbound(conn, None)
+    assert conn.executed == [
+        ("answer", ""), ("sleep", "500"),
+        ("playback", "/usr/share/freeswitch/sounds/rswitch/ss-noservice.wav"), ("hangup", ""),
+    ]
+
+
+async def test_handler_exception_plays_error_and_hangs_up(handlers):
+    handlers["outbound"].raises = RuntimeError("boom")
+    conn = FakeConn()
+    await flows.run_outbound(conn, None)
+    assert conn.executed == [
+        ("answer", ""),
+        ("playback", "/usr/share/freeswitch/sounds/rswitch/an-error-has-occurred.wav"),
+        ("hangup", ""),
+    ]
+
+
+async def test_outbound_bridge_carries_cdr_uuid_and_cli(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    [arg] = conn.bridges()
+    assert "CDR_UUID=u1" in arg
+    assert "rswitch_leg=trunk" in arg
+    assert "origination_caller_id_number=8809610" in arg
+    assert "origination_caller_id_name='Acme'" in arg
+    assert "leg_timeout=60" in arg
+    assert "jitterbuffer_msec=60:200" in arg
+    assert arg.endswith("}" + TRUNK)
+
+
+async def test_outbound_failover_on_busy(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    bridges = conn.bridges()
+    assert len(bridges) == 2
+    assert bridges[1].endswith("}" + FAILOVER)
+    assert "CDR_UUID=u1" in bridges[1]
+    assert conn.local_vars["DIALSTATUS"] == "ANSWER"
+
+
+async def test_outbound_no_failover_when_answered(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert len(conn.bridges()) == 1
+
+
+async def test_outbound_no_failover_when_caller_cancelled(handlers):
+    # Asterisk: GotoIf(DIALSTATUS = ANSWER) only; CANCEL went on to failover too,
+    # but a cancelled caller has no channel left to dial from. FreeSWITCH would
+    # refuse; the flow must not try.
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn(["ORIGINATOR_CANCEL"])
+    await flows.run_outbound(conn, None)
+    assert len(conn.bridges()) == 1
+    assert conn.local_vars["DIALSTATUS"] == "CANCEL"
+
+
+async def test_internal_call_has_no_trunk_leg_tag(handlers):
+    handlers["outbound"].sets = {"ROUTE_ACTION": "DIAL_INTERNAL", "CDR_UUID": "u1",
+                                 "ROUTE_DIAL_STRING": "user/1002@rswitch.local",
+                                 "ROUTE_DIAL_TIMEOUT": "60", "ROUTE_CLI_NUM": "1001"}
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    [arg] = conn.bridges()
+    assert "rswitch_leg" not in arg
+    assert "origination_caller_id_number=1001" in arg
+    assert arg.endswith("}user/1002@rswitch.local")
+
+
+async def test_record_call_starts_record_session(handlers):
+    handlers["outbound"].sets = outbound_route(RECORD_CALL="1")
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    i = conn.apps().index("bridge")
+    assert conn.executed[i - 2] == ("set", "RECORD_BRIDGE_REQ=true")
+    assert conn.executed[i - 1] == ("record_session", "/var/spool/rswitch/recording/u1.wav")
+
+
+async def test_unsafe_cli_name_cannot_break_out_of_the_variable_block(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_CLI_NAME="A'},sofia/gateway/x/1")
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    [arg] = conn.bridges()
+    head, _, target = arg.rpartition("}")
+    assert target == TRUNK
+    assert "sofia/gateway/x" not in target
+
+
+async def test_dialedtime_excludes_routing_time(handlers):
+    handlers["outbound"].sets = outbound_route()
+    handlers["outbound"].delay = 0.3
+    conn = FakeConn(["NO_ANSWER"], bridge_seconds=1.05)
+    await flows.run_outbound(conn, None)
+    assert conn.local_vars["DIALEDTIME"] == "1"
+
+
+async def test_answeredtime_from_billmsec_only_when_answered(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"], hangup_vars={"variable_billmsec": "61999"})
+    await flows.run_outbound(conn, None)
+    assert handlers["call_end"].seen["ANSWEREDTIME"] == "61"
+
+    conn = FakeConn(["NO_ANSWER"], hangup_vars={"variable_billmsec": "0"})
+    await flows.run_outbound(conn, None)
+    assert handlers["call_end"].seen["ANSWEREDTIME"] == ""
+
+
+# --- finish ([hangup-handler]) -----------------------------------------------
+
+async def test_finish_skips_call_end_without_cdr_uuid(handlers):
+    handlers["outbound"].sets = {"ROUTE_ACTION": "REJECT"}
+    await flows.run_outbound(FakeConn(), None)
+    assert handlers["call_end"].calls == 0
+
+
+async def test_finish_runs_call_end_with_cdr_uuid(handlers):
+    handlers["outbound"].sets = outbound_route()
+    await flows.run_outbound(FakeConn(["SUCCESS"]), None)
+    assert handlers["call_end"].calls == 1
+    assert handlers["call_end"].seen["DIALSTATUS"] == "ANSWER"
+
+
+# --- inbound ([from-trunk]) ----------------------------------------------------
+
+def inbound_route(**extra):
+    return {"ROUTE_ACTION": "DIAL", "ROUTE_DIAL_STRING": "user/1001@rswitch.local",
+            "ROUTE_DIAL_TIMEOUT": "30", "CDR_UUID": "in-1", **extra}
+
+
+async def test_inbound_sets_trunk_endpoint_before_handler(handlers):
+    handlers["inbound"].sets = inbound_route()
+    await flows.run_inbound(FakeConn(["SUCCESS"]), None)
+    assert handlers["inbound"].seen["TRUNK_ENDPOINT"] == "trunk-both-4"
+
+
+async def test_inbound_puts_jitterbuffer_on_caller_leg(handlers):
+    handlers["inbound"].sets = inbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert conn.apps().index("jitterbuffer") < conn.apps().index("bridge")
+    assert ("jitterbuffer", "60:200") in conn.executed
+
+
+async def test_inbound_cfnr_forwards_on_noanswer(handlers):
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfnr",
+                                             FORWARD_DIAL_STRING="sofia/gateway/trunk-both-4/8801812")
+    handlers["forward"].sets = {"FORWARD_CDR_UUID": "fwd-1"}
+    conn = FakeConn(["NO_ANSWER", "SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert handlers["forward"].calls == 1
+    bridges = conn.bridges()
+    assert len(bridges) == 2
+    assert bridges[1].endswith("}sofia/gateway/trunk-both-4/8801812")
+    assert "leg_timeout=60" in bridges[1]
+    assert handlers["call_end"].seen["CDR_UUID"] == "fwd-1"
+
+
+async def test_inbound_cfb_does_not_forward_on_noanswer(handlers):
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfb",
+                                             FORWARD_DIAL_STRING="sofia/gateway/trunk-both-4/8801812")
+    conn = FakeConn(["NO_ANSWER"])
+    await flows.run_inbound(conn, None)
+    assert handlers["forward"].calls == 0
+    assert len(conn.bridges()) == 1
+
+
+async def test_inbound_cfnr_cfb_forwards_on_busy(handlers):
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfnr_cfb",
+                                             FORWARD_DIAL_STRING="user/1002@rswitch.local")
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert handlers["forward"].calls == 1
+
+
+async def test_inbound_blocked_forward_does_not_dial(handlers):
+    # ForwardCallHandler clears FORWARD_DIAL_STRING when the user cannot pay.
+    handlers["inbound"].sets = inbound_route(FORWARD_ENABLED="1", FORWARD_TYPE="cfnr",
+                                             FORWARD_DIAL_STRING="sofia/gateway/trunk-both-4/8801812")
+    handlers["forward"].sets = {"FORWARD_CDR_UUID": "", "FORWARD_DIAL_STRING": ""}
+    conn = FakeConn(["NO_ANSWER"])
+    await flows.run_inbound(conn, None)
+    assert len(conn.bridges()) == 1
+
+
+async def test_inbound_reject(handlers):
+    handlers["inbound"].sets = {"ROUTE_ACTION": "REJECT"}
+    conn = FakeConn()
+    await flows.run_inbound(conn, None)
+    assert conn.apps() == ["answer", "sleep", "playback", "hangup"]
