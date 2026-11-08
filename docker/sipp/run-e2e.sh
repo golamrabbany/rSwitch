@@ -218,6 +218,26 @@ check 11 "call ended within 6 s" "1" "$ended"
 check 11 "billed up to the kill" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 7 ] && echo 1 || echo 0)" "billsec=$billsec"
 wait "$PHONE_PID" 2>/dev/null
 
+# --- 12. the caller hangs up while the engine is DOWN: still billed ---------------------------
+# FreeSWITCH keeps each call's hangup details (api_reporting_hook -> mod_hash) until the
+# engine reconnects and sweeps them.
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 8000 &
+PHONE_PID=$!
+sleep 5
+dc stop python-api >/dev/null 2>&1
+wait "$PHONE_PID"          # BYE at ~10 s, engine down
+CDR12=$(latest uuid)
+dc start python-api >/dev/null 2>&1
+for _ in $(seq 1 60); do [ "$(latest "call_end IS NOT NULL")" = "1" ] && break; sleep 0.5; done
+IFS=$'\t' read -r disp billsec ended <<<"$(latest "disposition, billsec, call_end IS NOT NULL")"
+check 12 "CDR finalised after the engine came back" "1" "$ended"
+check 12 "answered" "ANSWERED" "$disp"
+check 12 "talk time billed" "1" "$([ "${billsec:-0}" -ge 7 ] && [ "${billsec:-0}" -le 9 ] && echo 1 || echo 0)" "billsec=$billsec"
+for _ in $(seq 1 20); do [ "$(latest "total_cost > 0")" = "1" ] && break; sleep 0.5; done
+check 12 "rated" "1" "$(latest "total_cost > 0")"
+check 12 "FreeSWITCH forgot it" "0" "$(dc exec -T freeswitch fs_cli -x 'hash_dump all rswitch_cdr' 2>/dev/null | grep -c "$CDR12")"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"

@@ -157,6 +157,27 @@ class EslConnection:
                 event = None
         return event or {}
 
+    async def api(self, command: str) -> str:
+        """Run an API command (e.g. uuid_setvar) over this socket; return its body.
+        Events that arrive meanwhile are queued, as for execute()."""
+        if "\n" in command or "\r" in command:
+            raise ValueError("ESL command must be a single line")
+        if self._eof:
+            return ""
+        try:
+            self.writer.write(f"api {command}\n\n".encode())
+            await self.writer.drain()
+        except (ConnectionResetError, BrokenPipeError):
+            self._eof = True
+            return ""
+        while True:
+            msg = await self._read_message()
+            if msg is None:
+                return ""
+            if msg.get("Content-Type") == "api/response":
+                return msg.get("_body", "")
+            self._take(msg)
+
     async def wait_for_hangup(self, timeout: float = 14400) -> dict[str, str]:
         """Wait for CHANNEL_HANGUP_COMPLETE (carries billsec, causes, RTP stats)."""
         if self._hangup_event is not None:

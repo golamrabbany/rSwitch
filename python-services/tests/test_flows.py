@@ -46,6 +46,10 @@ class FakeConn:
                 await asyncio.sleep(self._bridge_seconds)
         return {"Event-Name": "CHANNEL_EXECUTE_COMPLETE"}
 
+    async def api(self, command):
+        self.executed.append(("api", command))
+        return "+OK"
+
     async def wait_for_hangup(self, timeout=14400):
         self.channel_vars.update(self._hangup_vars)
         return {"Event-Name": "CHANNEL_HANGUP_COMPLETE", **self._hangup_vars}
@@ -493,3 +497,18 @@ async def test_reject_publishes_nothing(handlers):
     conn = FakeConn()
     await flows.run_outbound(conn, None)
     assert not any(a == "set" and arg.startswith("CDR_UUID=") for a, arg in conn.executed)
+
+
+# --- FreeSWITCH remembers each call's hangup details until the engine has them ----
+
+async def test_publish_cdr_sets_reporting_hook(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    [cmd] = [arg for app, arg in conn.executed if app == "api"]
+    assert cmd.startswith("uuid_setvar a-1 api_reporting_hook hash insert/rswitch_cdr/u1/")
+    assert cmd.endswith("/${originate_disposition}|${billmsec}|${duration}|${last_bridge_hangup_cause}|"
+                        "${last_bridge_proto_specific_hangup_cause}|${hangup_cause}|"
+                        "${rtp_audio_in_media_packet_count}|${rtp_audio_out_media_packet_count}|"
+                        "${rtp_audio_in_skip_packet_count}|${rtp_audio_in_quality_percentage}")
+    assert conn.apps().index("api") < conn.apps().index("bridge")

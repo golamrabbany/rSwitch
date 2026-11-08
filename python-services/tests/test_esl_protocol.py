@@ -233,3 +233,20 @@ async def test_hangup_while_waiting_for_an_app_that_never_completes(monkeypatch)
     assert await asyncio.wait_for(task, 1) == {}
     # ...and the hangup event is still there for finish().
     assert (await asyncio.wait_for(conn.wait_for_hangup(timeout=1), 1))["Event-Name"] == "CHANNEL_HANGUP_COMPLETE"
+
+
+async def test_api_returns_body_and_keeps_events():
+    conn, r, w = await make_conn()
+    task = asyncio.create_task(conn.api("uuid_setvar a-leg-uuid x y"))
+    await wait_for_written(w, r"api uuid_setvar a-leg-uuid x y\n\n")
+    r.feed_data(event({"Event-Name": "CHANNEL_HANGUP_COMPLETE", "variable_duration": "3"}))
+    body = b"+OK\n"
+    r.feed_data(b"Content-Type: api/response\nContent-Length: " + str(len(body)).encode() + b"\n\n" + body)
+    assert await asyncio.wait_for(task, 1) == "+OK\n"
+    assert (await conn.wait_for_hangup(timeout=1))["variable_duration"] == "3"
+
+
+async def test_api_rejects_multiline():
+    conn, _, _ = await make_conn()
+    with pytest.raises(ValueError):
+        await conn.api("status\n\napi shutdown")

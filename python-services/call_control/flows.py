@@ -42,6 +42,16 @@ _FORWARD_TIMEOUT = "60"
 _SAFE_TOKEN = re.compile(r"[A-Za-z0-9+*#._-]+")
 _CONTINUE_ON_FAIL_SET = "_rswitch_continue_on_fail"
 
+# What FreeSWITCH stores per call at hangup (see _publish_cdr / leg_events.sweep_lost_cdrs).
+HANGUP_HASH_REALM = "rswitch_cdr"
+HANGUP_HASH_VARS = (
+    "originate_disposition", "billmsec", "duration", "last_bridge_hangup_cause",
+    "last_bridge_proto_specific_hangup_cause", "hangup_cause",
+    "rtp_audio_in_media_packet_count", "rtp_audio_out_media_packet_count",
+    "rtp_audio_in_skip_packet_count", "rtp_audio_in_quality_percentage",
+)
+HANGUP_HASH_FIELDS = "|".join("${" + v + "}" for v in HANGUP_HASH_VARS)
+
 
 def _sound(name: str) -> str:
     return f"{get_settings().sounds_path.rstrip('/')}/{name}.wav"
@@ -248,6 +258,12 @@ async def _publish_cdr(conn) -> None:
         return
     await conn.execute("set", f"CDR_UUID={cdr_uuid}")
     await conn.execute("set", "rswitch_leg=caller")
+    # FreeSWITCH itself remembers the hangup details (in mod_hash) until the engine
+    # has them, so a caller hanging up while the engine is down is still billed.
+    # uuid_setvar stores the ${...} unexpanded; FreeSWITCH expands them when the
+    # hook runs at the reporting state, after the CDR variables are final.
+    await conn.api(f"uuid_setvar {conn.get_unique_id()} api_reporting_hook "
+                   f"hash insert/{HANGUP_HASH_REALM}/{cdr_uuid}/{HANGUP_HASH_FIELDS}")
 
 
 async def _failure_cause(conn) -> str:

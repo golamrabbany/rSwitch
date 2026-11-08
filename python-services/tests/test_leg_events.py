@@ -111,3 +111,53 @@ async def test_caller_event_does_not_go_to_leg_qos(leg_qos, call_end, monkeypatc
     monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: False)
     await leg_events.handle_leg_event(caller_event(), lambda: None)
     assert leg_qos.conns == []
+
+
+# --- sweep: CDRs whose caller hung up while the engine was down ------------------
+
+from pathlib import Path
+
+FIXTURE = (Path(__file__).parent / "fixtures" / "fs_hash_dump.txt").read_text()
+
+
+def test_parse_hash_dump_fixture():
+    parsed = leg_events.parse_hash_dump(FIXTURE)
+    assert set(parsed) == {"0576a09b-7652-48d7-8f38-1d8667fc29ca", "11111111-2222-3333-4444-555555555555"}
+    ev = parsed["0576a09b-7652-48d7-8f38-1d8667fc29ca"]
+    assert ev["variable_CDR_UUID"] == "0576a09b-7652-48d7-8f38-1d8667fc29ca"
+    assert ev["variable_originate_disposition"] == "SUCCESS"
+    assert ev["variable_billmsec"] == "5039"
+    assert ev["variable_rtp_audio_in_media_packet_count"] == "250"
+    assert "variable_last_bridge_hangup_cause" not in ev     # empty fields omitted
+    busy = parsed["11111111-2222-3333-4444-555555555555"]
+    assert busy["variable_last_bridge_proto_specific_hangup_cause"] == "sip:486"
+
+
+async def test_sweep_finalises_only_unfinalised_and_always_deletes(call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising",
+                        lambda session, uuid: uuid == "0576a09b-7652-48d7-8f38-1d8667fc29ca")
+    sent = []
+
+    async def api(cmd):
+        sent.append(cmd)
+        return FIXTURE if cmd.startswith("hash_dump") else "+OK"
+
+    n = await leg_events.sweep_lost_cdrs(api, lambda: None)
+    assert n == 1
+    assert len(call_end.conns) == 1
+    assert await call_end.conns[0].get_variable("ANSWEREDTIME") == "5"
+    deletes = sorted(c for c in sent if c.startswith("hash delete/"))
+    assert deletes == ["hash delete/rswitch_cdr/0576a09b-7652-48d7-8f38-1d8667fc29ca",
+                       "hash delete/rswitch_cdr/11111111-2222-3333-4444-555555555555"]
+
+
+async def test_finalise_if_lost_deletes_hash_entry(call_end, monkeypatch):
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: False)
+    sent = []
+
+    async def api(cmd):
+        sent.append(cmd)
+        return "+OK"
+
+    await leg_events.finalise_if_lost(caller_event(), lambda: None, api_call=api)
+    assert sent == ["hash delete/rswitch_cdr/a1"]
