@@ -1,0 +1,92 @@
+"""Generate the derived SIPp scenarios from the hand-written ones.
+
+Run: python3 docker/sipp/generate_extra.py   (rewrites the four files below)
+
+uac_call_fail.xml       phone call that ends in any final failure response
+uac_cancel.xml          phone call cancelled by the caller while ringing
+uac_register_answer.xml phone registers, then answers one incoming call
+uas_503.xml             carrier that rejects every INVITE with 503
+"""
+
+from pathlib import Path
+
+HERE = Path(__file__).parent
+uac = (HERE / "uac_call.xml").read_text()
+reg = (HERE / "uac_register.xml").read_text()
+busy = (HERE / "uas_busy.xml").read_text()
+answer = (HERE / "uas_answer.xml").read_text()
+
+# Everything up to and including the authenticated INVITE.
+auth_invite = uac[: uac.index('  <recv response="100" optional="true"/>\n  <recv response="180" optional="true"/>')]
+
+ACK_FAIL = """  <label id="ack"/>
+  <!-- ACK for a non-2xx final response reuses the INVITE's branch (RFC 3261 17.1.1.3). -->
+  <send>
+    <![CDATA[
+      ACK sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+      [last_Via:]
+      From: <sip:[caller]@[remote_ip]>;tag=[call_number]
+      To: <sip:[service]@[remote_ip]:[remote_port]>[peer_tag_param]
+      Call-ID: [call_id]
+      CSeq: 2 ACK
+      Content-Length: 0
+    ]]>
+  </send>
+</scenario>
+"""
+
+FAIL_CODES = ("403", "404", "408", "480", "486", "487", "488", "500", "502", "503", "603")
+fail_recvs = "".join(f'  <recv response="{c}" optional="true" next="ack"/>\n' for c in FAIL_CODES)
+call_fail = (
+    auth_invite.replace('name="uac_call"', 'name="uac_call_fail"')
+    + '  <recv response="100" optional="true"/>\n'
+    + '  <recv response="180" optional="true"/>\n'
+    + '  <recv response="183" optional="true"/>\n'
+    + fail_recvs
+    # A mandatory element must close the block; 504 stands in for "anything else".
+    + '  <recv response="504" next="ack"/>\n'
+    + ACK_FAIL
+)
+(HERE / "uac_call_fail.xml").write_text(call_fail)
+
+cancel = (
+    auth_invite.replace('name="uac_call"', 'name="uac_cancel"')
+    + '  <recv response="100" optional="true"/>\n'
+    + '  <recv response="183" optional="true"/>\n'
+    + '  <recv response="180"/>\n'
+    + '  <pause milliseconds="2000"/>\n'
+    + """  <!-- CANCEL matches the INVITE's branch and CSeq number (RFC 3261 9.1). -->
+  <send>
+    <![CDATA[
+      CANCEL sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+      [last_Via:]
+      From: <sip:[caller]@[remote_ip]>;tag=[call_number]
+      To: <sip:[service]@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 2 CANCEL
+      Max-Forwards: 70
+      Content-Length: 0
+    ]]>
+  </send>
+  <recv response="200"/>
+  <recv response="487"/>
+"""
+    + ACK_FAIL
+)
+(HERE / "uac_cancel.xml").write_text(cancel)
+
+# Register, then behave exactly like the answering carrier for one call.
+answer_body = answer[answer.index('  <recv request="INVITE" crlf="true"/>'): answer.index("</scenario>")]
+register_answer = (
+    reg[: reg.index("</scenario>")].replace('name="uac_register"', 'name="uac_register_answer"')
+    + answer_body.replace("Contact: <sip:carrier@", "Contact: <sip:[service]@")
+    + "</scenario>\n"
+)
+(HERE / "uac_register_answer.xml").write_text(register_answer)
+
+(HERE / "uas_503.xml").write_text(
+    busy.replace('name="uas_busy"', 'name="uas_503"')
+    .replace("486 Busy Here", "503 Service Unavailable")
+    .replace("answers every INVITE with 486 Busy Here", "answers every INVITE with 503")
+)
+print("generated 4 scenarios")
