@@ -15,5 +15,7 @@
     <load module="mod_sndfile"/>
     <load module="mod_native_file"/>
     <load module="mod_tone_stream"/>
+    <!-- Live call listening (fs_listen.py): forks audio to the engine over a WebSocket. -->
+    <load module="mod_audio_stream"/>
   </modules>
 </configuration>

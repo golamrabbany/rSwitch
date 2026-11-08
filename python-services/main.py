@@ -48,12 +48,11 @@ from billing.tasks import rate_and_charge, rate_batch
 from monitoring.fs_monitor import get_monitor
 import time
 import uuid as uuid_mod
-from monitoring.listen_manager import ListenSessionManager, AudioSocketServer
+from monitoring import fs_listen
+from monitoring.listen_manager import ListenSessionManager
 from monitoring.listen_audit import write_listen_stop
 from shared.listen_auth import verify_listen_token
 
-LISTEN_AUDIOSOCKET_HOST = "127.0.0.1"
-LISTEN_AUDIOSOCKET_PORT = 4574
 
 _listen_manager = ListenSessionManager(max_sessions=3, audit_writer=write_listen_stop)
 
@@ -94,20 +93,8 @@ async def lifespan(app: FastAPI):
     spawn(start_esl_server(call_settings.engine_esl_host, call_settings.engine_esl_port), name="esl-server")
     spawn(run_leg_event_listener(), name="leg-event-listener")
 
-    # Start the AudioSocket server for live-listen
-    def _on_socket_close(as_uuid: str):
-        session_id = _listen_manager.session_id_for_uuid(as_uuid)
-        if session_id:
-            try:
-                spawn(_listen_manager.end_from_call(session_id), name=f"listen-end-{session_id}")
-            except RuntimeError:
-                pass  # event loop already closing (process shutdown)
-
-    audiosocket_server = AudioSocketServer(
-        LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
-        _listen_manager, _on_socket_close,
-    )
-    await audiosocket_server.start()
+    # Live listening: FreeSWITCH's mod_audio_stream connects to /ws/fs-audio/<id>
+    # (no AudioSocket server any more).
 
     logger.info("Python billing + call control service started")
     yield
@@ -372,6 +359,20 @@ async def websocket_live_calls(websocket: WebSocket):
         ami.unregister_client(websocket)
 
 
+@app.websocket("/ws/fs-audio/{stream_id}")
+async def websocket_fs_audio(websocket: WebSocket, stream_id: str):
+    """FreeSWITCH's mod_audio_stream sends a listened-to call's audio here."""
+    await fs_listen.handle_audio_ws(
+        websocket, stream_id, get_listen_manager(), secret=get_settings().listen_stream_secret,
+    )
+
+
+async def _fs_api(command: str) -> str:
+    from monitoring.fs_monitor import esl_api
+    s = get_settings()
+    return await esl_api(s.fs_esl_host, s.fs_esl_port, s.fs_esl_password, command)
+
+
 @app.websocket("/ws/listen")
 async def websocket_listen(websocket: WebSocket):
     await websocket.accept()
@@ -401,20 +402,16 @@ async def websocket_listen(websocket: WebSocket):
         return
 
     session_id = str(uuid_mod.uuid4())
+    # One stereo audio fork on the caller leg: caller left, callee right.
     left_uuid = str(uuid_mod.uuid4())
-    right_uuid = str(uuid_mod.uuid4()) if callee_leg else None
+    right_uuid = fs_listen.right_id(left_uuid) if callee_leg else None
     mgr.create(session_id, websocket, left_uuid, right_uuid, uid=uid, linked_id=linked_id)
 
     try:
-        await ami.originate_chanspy(
-            caller_leg.channel, left_uuid,
-            LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
+        await fs_listen.start_stream(
+            _fs_api, mgr, caller_uuid=caller_leg.unique_id, stream_id=left_uuid,
+            ws_base=settings.engine_ws_base, secret=settings.listen_stream_secret,
         )
-        if callee_leg:
-            await ami.originate_chanspy(
-                callee_leg.channel, right_uuid,
-                LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
-            )
         await websocket.send_json({"type": "listening", "stereo": callee_leg is not None})
 
         while True:

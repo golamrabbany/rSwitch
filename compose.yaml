@@ -125,6 +125,9 @@ services:
             ENGINE_ESL_HOST: 0.0.0.0
             ENGINE_ESL_PORT: 8084
             RECORDING_PATH: /var/spool/rswitch/recording
+            LISTEN_STREAM_SECRET: '${LISTEN_STREAM_SECRET:-change-me-listen}'
+            LISTEN_TOKEN_SECRET: '${LISTEN_TOKEN_SECRET:-change-me-token}'
+            ENGINE_WS_BASE: 'ws://python-api:8000'
             LOG_LEVEL: info
         volumes:
             - './python-services:/app'

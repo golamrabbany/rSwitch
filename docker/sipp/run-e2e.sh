@@ -238,6 +238,23 @@ for _ in $(seq 1 20); do [ "$(latest "total_cost > 0")" = "1" ] && break; sleep 
 check 12 "rated" "1" "$(latest "total_cost > 0")"
 check 12 "FreeSWITCH forgot it" "0" "$(dc exec -T freeswitch fs_cli -x 'hash_dump all rswitch_cdr' 2>/dev/null | grep -c "$CDR12")"
 
+# --- 13. live listening: both sides' audio reaches the listener; the call is untouched -------
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 12000 &
+PHONE_PID=$!
+sleep 4
+LINKED=$(jq_py "$(active_calls)" "d['calls'][0]['linked_id'] if d['calls'] else ''")
+heard=$(dc exec -T python-api python scripts/e2e_listen_client.py "$LINKED" 3 2>/dev/null | tail -n 1)
+check 13 "listener told it is stereo" "True" "$(jq_py "$heard" "any(m.get('type') == 'listening' and m.get('stereo') is True for m in d['json'])")"
+check 13 "caller audio arrived" "1" "$(jq_py "$heard" "1 if d['left'] >= 50 else 0")" "left=$(jq_py "$heard" "d['left']")"
+check 13 "callee audio arrived" "1" "$(jq_py "$heard" "1 if d['right'] >= 50 else 0")" "right=$(jq_py "$heard" "d['right']")"
+check 13 "call still up after listening stopped" "1" "$(jq_py "$(active_calls)" "len(d['calls'])")"
+wait "$PHONE_PID"
+settle
+IFS=$'\t' read -r disp billsec <<<"$(latest "disposition, billsec")"
+check 13 "call completed normally" "ANSWERED" "$disp"
+check 13 "full talk time" "1" "$([ "${billsec:-0}" -ge 11 ] && echo 1 || echo 0)" "billsec=$billsec"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"

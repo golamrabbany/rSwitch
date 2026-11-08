@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     engine_esl_port: int = 8084
     recording_path: str = "/var/spool/rswitch/recording"
     sounds_path: str = "/usr/share/freeswitch/sounds/rswitch"
+    # Live listening: FreeSWITCH streams call audio to <engine_ws_base>/ws/fs-audio/<id>.
+    # An empty secret refuses every stream.
+    listen_stream_secret: str = ""
+    engine_ws_base: str = "ws://127.0.0.1:8001"
 
     # App
     debug: bool = False
