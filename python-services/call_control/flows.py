@@ -47,7 +47,9 @@ def _sound(name: str) -> str:
 
 def _quoted(value: str) -> str:
     """A value for a {var=...} block that cannot close the block or start a new target."""
-    cleaned = re.sub(r"['{}\[\]^\r\n]", "", value)
+    # Backslash too: it escapes the next character in FreeSWITCH's {var} parser,
+    # so a trailing one would turn the closing quote into a literal.
+    cleaned = re.sub(r"['{}\[\]^\\\r\n]", "", value)
     return f"'{cleaned}'"
 
 

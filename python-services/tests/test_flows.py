@@ -377,3 +377,27 @@ async def test_inbound_without_rewrite_leaves_caller_id_alone(handlers):
     conn = FakeConn(["SUCCESS"])
     await flows.run_inbound(conn, None)
     assert "origination_caller_id" not in conn.bridges()[0]
+
+
+@pytest.mark.parametrize("name", ["evil\\", "a\\',sofia/gateway/x/1", "x\\}y"])
+async def test_backslash_in_caller_name_cannot_escape_the_quote(handlers, name):
+    # A backslash escapes the next character in FreeSWITCH's {var} parser, so
+    # "evil\" would turn the closing quote into a literal and break out.
+    handlers["inbound"].sets = inbound_route(**{"CALLERID(num)": "01711", "CALLERID(name)": name})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    [arg] = conn.bridges()
+    block, _, target = arg.rpartition("}")
+    assert "\\" not in block
+    assert target == "user/1001@rswitch.local"
+
+
+@pytest.mark.parametrize("num", ["0171,1", "01711\\", "01711'x", "+8801711000000"])
+async def test_caller_number_is_safe_token_or_quoted_without_escapes(handlers, num):
+    handlers["inbound"].sets = inbound_route(**{"CALLERID(num)": num})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    [arg] = conn.bridges()
+    block, _, target = arg.rpartition("}")
+    assert "\\" not in block
+    assert target == "user/1001@rswitch.local"
