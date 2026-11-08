@@ -98,8 +98,8 @@ def refresh_from_ami_listener() -> None:
     being unavailable (e.g. during early startup) without raising.
     """
     try:
-        from monitoring.ami_listener import get_ami_listener
-        ami = get_ami_listener()
+        from monitoring.fs_monitor import get_monitor
+        ami = get_monitor()
     except Exception as e:
         logger.debug(f"metrics: AMI listener not available: {e}")
         return
@@ -107,7 +107,7 @@ def refresh_from_ami_listener() -> None:
     # Active calls — deduped by linked_id (matches the stats in get_stats)
     counts = {(f, s): 0 for f in _KNOWN_FLOWS for s in _KNOWN_STATES}
     try:
-        for call in ami._dedupe_legs():
+        for call in list(ami._rows.values()):
             flow = call.call_flow if call.call_flow in _KNOWN_FLOWS else "unknown"
             state = call.state if call.state in _KNOWN_STATES else "ringing"
             counts[(flow, state)] = counts.get((flow, state), 0) + 1

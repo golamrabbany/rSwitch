@@ -45,7 +45,7 @@ from billing.balance import BalanceService
 import celery_app  # noqa: F401,E402
 
 from billing.tasks import rate_and_charge, rate_batch
-from monitoring.ami_listener import get_ami_listener
+from monitoring.fs_monitor import get_monitor
 import time
 import uuid as uuid_mod
 from monitoring.listen_manager import ListenSessionManager, AudioSocketServer
@@ -79,12 +79,8 @@ async def lifespan(app: FastAPI):
     rating_service = RatingService(redis_client)
     balance_service = BalanceService()
 
-    # Connect AMI listener
-    ami = get_ami_listener()
-    try:
-        await ami.connect()
-    except Exception as e:
-        logger.warning(f"AMI connection failed (will retry): {e}")
+    # Live call / registration / trunk state from FreeSWITCH (replaces the AMI listener)
+    await get_monitor().connect()
 
     # Start Redis subscriber for Laravel events
     spawn(_listen_laravel_events(), name="laravel-events")
@@ -117,7 +113,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    await ami.disconnect()
+    await get_monitor().disconnect()
     logger.info("Python billing service stopped")
 
 
@@ -278,7 +274,7 @@ async def trigger_restore_archive(request: dict):
 @app.get("/api/active-calls")
 async def get_active_calls():
     """Get active calls from Asterisk AMI (REST fallback)."""
-    ami = get_ami_listener()
+    ami = get_monitor()
     return {
         "calls": ami.get_active_calls_list(),
         "stats": ami.get_stats(),
@@ -289,7 +285,7 @@ async def get_active_calls():
 @app.get("/api/contacts")
 async def get_contacts():
     """Get all registered SIP contacts from Asterisk AMI (real-time)."""
-    ami = get_ami_listener()
+    ami = get_monitor()
     return ami.get_registered_contacts()
 
 
@@ -306,7 +302,7 @@ async def get_contacts_status(request: dict):
     if not usernames:
         return {}
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     all_contacts = ami.get_registered_contacts()
 
     result = {}
@@ -336,7 +332,7 @@ async def websocket_live_calls(websocket: WebSocket):
     """
     await websocket.accept()
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     ami.register_client(websocket)
 
     try:
@@ -390,7 +386,7 @@ async def websocket_listen(websocket: WebSocket):
     linked_id = str(claims["lid"])
     uid = int(claims["uid"])
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     legs = ami.get_call_legs(linked_id)
     if not legs or legs[0] is None:
         await websocket.send_json({"type": "error", "reason": "call_ended"})
@@ -465,8 +461,8 @@ async def health_check():
         services["mysql"] = "error"
 
     # Check AMI
-    ami = get_ami_listener()
-    services["asterisk_ami"] = "ok" if ami.is_connected else "disconnected"
+    ami = get_monitor()
+    services["freeswitch_esl"] = "ok" if ami.is_connected else "disconnected"
 
     overall = "ok" if all(v == "ok" for v in services.values()) else "degraded"
     return HealthResponse(status=overall, services=services)

@@ -24,6 +24,10 @@ fixture() { dc exec -T laravel.test php docker/sipp/e2e_fixture.php "$@"; }
 sipp_in() { local c=$1; shift; docker exec "$c" sipp "$@" >/dev/null 2>&1; }
 sipp_bg() { local c=$1; shift; docker exec -d "$c" sipp "$@"; }
 
+# The engine's Active Calls API, as Laravel reads it.
+active_calls() { dc exec -T laravel.test curl -s http://python-api:8000/api/active-calls 2>/dev/null; }
+jq_py() { python3 -c "import json,sys; d=json.loads(sys.argv[1] or '{}'); print($2)" "$1" 2>/dev/null; }
+
 # Newest CDR for the test client, with a column list.
 latest() { sql "SELECT $1 FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR ORDER BY id DESC LIMIT 1"; }
 cdr_count() { sql "SELECT COUNT(*) FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR"; }
@@ -53,6 +57,12 @@ trap cleanup EXIT
 
 # --- setup ------------------------------------------------------------------------
 cleanup
+# Docker Desktop can lose the nested gateway bind mount (e.g. after `git switch` rewrites
+# files under docker/freeswitch/conf). Without it every outbound call fails INVALID_GATEWAY.
+if ! dc exec -T freeswitch test -d /etc/freeswitch/sip_profiles/external; then
+  echo "FreeSWITCH cannot see its gateway directory; run: docker compose restart freeswitch" >&2
+  exit 2
+fi
 for c in e2e-carrier e2e-carrier503 e2e-phone; do
   docker run -d --name "$c" --network "$NET" --entrypoint sleep "$IMG" infinity >/dev/null
 done
@@ -70,8 +80,16 @@ phone_call() { # phone_call <scenario.xml> <number> <user> <password> [talk_ms]
 
 # --- 1. outbound answered -----------------------------------------------------------
 sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
-phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 5000
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 5000 &
+PHONE_PID=$!
+sleep 4   # ring 2 s + answered
+during=$(active_calls)
+wait "$PHONE_PID"
 settle
+check 1 "Active Calls: one row while up" "1" "$(jq_py "$during" "len(d['calls'])")"
+check 1 "Active Calls: phone, answered" "7770001 answered" "$(jq_py "$during" "d['calls'][0]['caller']+' '+d['calls'][0]['state'] if d['calls'] else ''")"
+check 1 "Active Calls: monitor connected" "True" "$(jq_py "$during" "d['ami_connected']")"
+check 1 "Active Calls: empty after hangup" "0" "$(jq_py "$(active_calls)" "len(d['calls'])")"
 IFS=$'\t' read -r disp billsec duration flow rx_c rx_t <<<"$(latest "disposition, billsec, duration, call_flow, IFNULL(rtp_cust_rx_count,-1), IFNULL(rtp_trunk_rx_count,-1)")"
 check 1 "answered" "ANSWERED" "$disp"
 check 1 "billsec 4..6" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 6 ] && echo 1 || echo 0)" "billsec=$billsec"

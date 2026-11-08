@@ -105,8 +105,8 @@ class OutboundCallHandler:
         # listener to drop it from the live list so the UI is honest.
         if agi.route_action == "REJECT":
             try:
-                from monitoring.ami_listener import get_ami_listener
-                await get_ami_listener().mark_call_rejected(agi.get_unique_id())
+                from monitoring.fs_monitor import get_monitor
+                await get_monitor().mark_call_rejected(agi.get_unique_id())
             except Exception as e:
                 logger.debug(f"mark_call_rejected failed: {e}")
 
@@ -651,8 +651,8 @@ class OutboundCallHandler:
 
         # Pre-flight reachability check: skip trunks whose qualify status is
         # Unreachable so we don't blackhole the call into fake ringback.
-        from monitoring.ami_listener import get_ami_listener
-        ami = get_ami_listener()
+        from monitoring.fs_monitor import get_monitor
+        ami = get_monitor()
 
         def _ep(r) -> str:
             return f"trunk-{r.trunk_direction}-{r.tid}"
