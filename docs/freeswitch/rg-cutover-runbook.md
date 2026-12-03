@@ -86,18 +86,51 @@ sudo -u www-data git status --short --untracked-files=all | grep '^??'
 Read the untracked list before adding it. It must hold only code (new
 migrations, views, scripts). Nothing with secrets or customer data: `.env*`,
 `*.sql`, `*.csv`, recordings, `python-services/venv`. Anything like that goes in
-`.git/info/exclude` first. Then:
+`.git/info/exclude` first. On RG that meant `storage/cybernest_*.csv` (SIP/login
+passwords from bulk provisioning), ~50 `*.bak*` copies from live edits and
+macOS `._*` files:
 
 ```bash
-sudo -u www-data git add -A
-sudo -u www-data git -c user.name='RG production' -c user.email='root@localhost' \
-    commit -q -m "RG production state before the FreeSWITCH cutover"
-sudo -u www-data git status --short | wc -l                        # expect: 0
-sudo -u www-data git tag -f pre-freeswitch-cutover
-sudo -u www-data git diff --stat pre-freeswitch-cutover | tail -n 1   # expect: no output (tag == running code)
+sudo -u www-data tee -a .git/info/exclude <<'X'
+*.csv
+._*
+*.bak
+*.bak[.-]*
+X
 ```
 
-This commit stays on RG only (RG has no git remote to push to). If
+Root-owned files inside `.git` (79 on RG: `refs/heads/master`, objects, from a
+past `git` run as root) make `git add` fail with "insufficient permission".
+Give them back to the repo owner first. It touches only git's own files:
+
+```bash
+find .git ! -user www-data | wc -l          # expect 0; else:
+chown -R www-data:www-data .git
+```
+
+Then commit and tag. **Run this as one `set -e` block: if the commit fails, the
+tag must not be created.** On 2026-12-03 a script without `set -e` tagged the
+old June HEAD after `git add` failed, and preflight still said OK, because it
+only checks that the tag exists.
+
+```bash
+set -e
+sudo -u www-data git add -A
+sudo -u www-data git diff --cached --name-only | grep -iE '\.csv$|\.sql$|\.env|\.bak|/\._' && false   # expect: nothing
+sudo -u www-data git -c user.name='RG production' -c user.email='root@localhost' \
+    commit -q -m "RG production state before the FreeSWITCH cutover"
+test "$(sudo -u www-data git status --short | wc -l)" -eq 0
+sudo -u www-data git tag pre-freeswitch-cutover
+sudo -u www-data git diff --stat pre-freeswitch-cutover | wc -l   # expect: 0 (tag == running code)
+set +e
+```
+
+**Done on RG 2026-12-03:** tag `pre-freeswitch-cutover` = `00bb224` (55 files on
+top of `2cac5fc`; no csv/bak/`._` in it). The original `.git` owners are listed
+in `/root/rswitch-git-owners-before-2026-12-03.txt`.
+
+**RG's checkout HAS a remote**: `origin` = `git@github.com:golamrabbany/rSwitch.git`
+(public). Never `git push` from RG: this commit is RG-only. If
 `/var/www/rswitch` is not a git checkout, the snapshot already saved `app.tgz`
 and rollback restores from it.
 
@@ -296,4 +329,13 @@ unbroken). 19 failures, all of them pre-window work:
 Also found then: the app checkout's HEAD is June's (see 1.6), and Asterisk had
 been restarted by hand at 06:12 that morning (the server itself was up 249 days).
 
-`snapshot-asterisk.sh` has still only run in the rehearsal.
+**2026-12-03, later: 1.5 and 1.6 done on RG**, with 32–33 live calls up
+throughout and Asterisk's uptime unbroken.
+- Snapshot in `/root/fs-cutover-snapshot` (13 MB): 7 `.deb`s
+  (`asterisk=1:20.6.0~dfsg+~cs6.13.40431414-2build5` and modules), `ps-tables.sql`
+  1.3 MB. No `app.tgz`, because the app is a git checkout.
+- Tag `pre-freeswitch-cutover` = `00bb224`.
+- Preflight re-run with the snapshot dir: section 9 all OK. 20 failures in
+  sections 1–3 and 5; all are fixed by 1.3, 1.4, 1.7 and 2.2.
+- Note: the snapshot was taken BEFORE 1.3/1.4. Take it again just before the
+  window if `/etc/asterisk`, `ps_*` or fail2ban change in between.
