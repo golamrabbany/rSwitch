@@ -201,19 +201,16 @@ sudo -u www-data php artisan optimize:clear && sudo -u www-data php artisan conf
 /var/www/rswitch/installer/cutover/preflight.sh /var/www/rswitch /root/fs-cutover-snapshot; echo "failed=$?"    # expect failed=0
 ```
 
-**2.2a Add `call_records.billmsec` and refresh the FreeSWITCH config**, before
-the preflight above is expected to pass. The column is nullable and last, so MySQL 8.0.46
-adds it instantly even on the partitioned table; the 3 s lock timeout keeps a waiting
-ALTER from holding up CDR writes (retry if it times out). The old engine ignores it;
-the new one writes it on every call end, so it must exist before 2.4.
-The config was staged in 1.4 from older code: re-install it (G.711 first to the carrier).
+**2.2a Refresh the FreeSWITCH config** from the deployed code (G.711 first to the carrier).
+`call_records.billmsec` was ALREADY ADDED on RG on 2026-12-03 22:38 (migrations batch 10,
+with the `ps_endpoints` timers record). Do NOT run that ALTER again. Lesson: on this
+222-partition table `ADD COLUMN ... ALGORITHM=INSTANT` took **40 s and blocked new CDR
+INSERTs** the whole time (`lock_wait_timeout` only limits the wait to acquire the lock,
+not how long the DDL then holds it). New calls stalled in setup: 31 of the 43 delayed
+attempts were cancelled, ~7 answered calls lost. Any future DDL on `call_records`:
+inside a window with the switch stopped, never under traffic.
 
 ```bash
-mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "SET SESSION lock_wait_timeout=3;
-  ALTER TABLE call_records ADD COLUMN billmsec INT UNSIGNED NULL, ALGORITHM=INSTANT;
-  INSERT INTO migrations (migration, batch) SELECT '2026_12_03_000002_add_billmsec_to_call_records',
-  COALESCE(MAX(batch),0)+1 FROM migrations WHERE NOT EXISTS (SELECT 1 FROM migrations
-  WHERE migration='2026_12_03_000002_add_billmsec_to_call_records');"
 bash -c '. /var/www/rswitch/installer/lib/freeswitch.sh && fs_install_config /var/www/rswitch'
 grep -c 'PCMU,PCMA,G729' /etc/freeswitch/sip_profiles/external.xml   # expect 2
 ```
@@ -408,3 +405,8 @@ throughout; Asterisk, MySQL, nginx, PHP-FPM and supervisor never restarted.
 (previous copy kept as `/root/rswitch-master.prev-6c0a051`); FreeSWITCH config
 re-staged from it (external profile G.711 first), FreeSWITCH still disabled/inactive.
 38-39 live calls, nothing restarted. Same commit pushed to `rswitch-FS` (PR #1).
+
+**2026-12-03 22:38: `call_records.billmsec` added on RG** (+ migration records for it and
+the already-present `ps_endpoints` timers columns, batch 10). The ALTER held the table
+40 s: new-call setup stalled, ~7 answered calls lost (see 2.2a). Preflight now 14
+FAILs, all `write-env.sh` settings.
