@@ -230,7 +230,7 @@
     <script>
         window.IS_SUPER_ADMIN = @json(auth()->user()->isSuperAdmin());
         window.LISTEN_TOKEN_URL = "{{ route('admin.active-calls.listen-token') }}";
-        window.LISTEN_WORKLET_URL = "{{ asset('js/listen-worklet.js') }}";
+        window.LISTEN_WORKLET_URL = "{{ asset('js/listen-worklet.js') }}?v={{ filemtime(public_path('js/listen-worklet.js')) }}";
         window.CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
 
@@ -619,7 +619,7 @@ function listenModal() {
         statusText: '',
         bytesRecv: 0,
         levelL: 0, levelR: 0,
-        ws: null, ctx: null, node: null, _ping: null, _closing: false,
+        ws: null, ctx: null, node: null, _ping: null, _meter: null, _bytes: 0, _closing: false,
 
         barHeight(level, i) {
             // 16-bar centre-weighted VU meter; flat baseline when silent.
@@ -654,7 +654,7 @@ function listenModal() {
             } catch (e) { this.statusText = 'Failed to get token.'; return; }
 
             try {
-                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
                 await this.ctx.audioWorklet.addModule(window.LISTEN_WORKLET_URL);
                 this.node = new AudioWorkletNode(this.ctx, 'listen-processor', { outputChannelCount: [2] });
                 this.node.connect(this.ctx.destination);
@@ -682,14 +682,12 @@ function listenModal() {
                     }
                     return;
                 }
-                // Binary: [1-byte side][SLIN16 PCM]
-                this.bytesRecv += ev.data.byteLength;
-                const view = new DataView(ev.data);
-                const side = view.getUint8(0);
-                const n = (ev.data.byteLength - 1) / 2;
-                const samples = new Float32Array(n);
-                for (let i = 0; i < n; i++) samples[i] = view.getInt16(1 + i * 2, true) / 32768;
-                if (this.node) this.node.port.postMessage({ side, samples });
+                // Binary: [1-byte side][SLIN16 PCM]. Handed to the audio thread as is
+                // (decoding there keeps a busy page from delaying the audio).
+                this._bytes += ev.data.byteLength;
+                const side = new Uint8Array(ev.data, 0, 1)[0];
+                const pcm = ev.data.slice(1);
+                if (this.node) this.node.port.postMessage({ side, pcm }, [pcm]);
             };
             this.ws.onclose = () => {
                 // Engine closes our socket when the call ends → auto-close.
@@ -697,6 +695,8 @@ function listenModal() {
             };
 
             this._ping = setInterval(() => { if (this.ws && this.ws.readyState === 1) this.ws.send('ping'); }, 25000);
+            this._bytes = 0;
+            this._meter = setInterval(() => { this.bytesRecv = this._bytes; }, 500);
 
             // Try to start audio right away; if the browser blocks autoplay
             // (the token fetch consumed the click gesture), the Play button —
@@ -726,6 +726,7 @@ function listenModal() {
         _stop() {
             this._closing = true;
             clearInterval(this._ping);
+            clearInterval(this._meter);
             if (this.ws) { try { this.ws.close(); } catch (e) {} this.ws = null; }
             if (this.node) { try { this.node.disconnect(); } catch (e) {} this.node = null; }
             if (this.ctx) { try { this.ctx.close(); } catch (e) {} this.ctx = null; }
