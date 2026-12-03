@@ -334,6 +334,24 @@ phone_call uac_call_fail.xml 99971234 "$SIP_A" "$SIP_A_PW"
 settle
 check 16 "outside its window: generic route dialled" "99971234" "$(latest "destination")"
 
+# --- 17. dialer behind NAT advertising a private SDP address ------------------------------
+# RG's dialer (Grandstream BT100 UA, really Asterisk behind CGNAT) puts the private
+# 10.113.1.1 in its SDP. On Asterisk 7.4% of its answered calls were one-way: RG has
+# two default routes and no fixed media address, so its answer sometimes advertised
+# the carrier-side 10.246.31.4, which the dialer cannot reach (proved by capture
+# 2026-12-03). FreeSWITCH must answer with the phone profile's own IP and still
+# take the dialer's audio from wherever it really arrives.
+docker exec e2e-phone rm -f /tmp/s17.log
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+sipp_in e2e-phone -sf /scenarios/uac_call_nat.xml -s 99912345 -key caller "$SIP_A" -au "$SIP_A" -ap "$SIP_A_PW" \
+  -d 4000 -m 1 -timeout 40s -trace_msg -message_file /tmp/s17.log "$FS_IP:5060"
+settle
+answer_ip=$(docker exec e2e-phone sh -c "grep '^c=IN IP4' /tmp/s17.log | grep -v 10.113.1.1 | tail -n 1" | awk '{print $3}' | tr -d '\r')
+check 17 "answer SDP advertises the phone profile IP" "$FS_IP" "$answer_ip"
+IFS=$'\t' read -r disp rx_c <<<"$(latest "disposition, IFNULL(rtp_cust_rx_count,-1)")"
+check 17 "answered" "ANSWERED" "$disp"
+check 17 "dialer audio received despite private SDP" "1" "$([ "${rx_c:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_c"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"

@@ -2,11 +2,13 @@
 
 Before the cutover the carrier billed exactly our billsec + 1 s on 89 % of calls:
 Asterisk truncates talk time down, the carrier rounds up, and cost_basis.py adds
-the +1 (commit e4583ed). After the cutover the same must hold for FreeSWITCH:
+the +1 (commit e4583ed). FreeSWITCH stores billmsec and trunk cost rounds it up
+instead, so the check is against that basis (billsec + 1 for Asterisk-era rows):
 
-    PASS  match_rate >= 0.9        (most of our answered calls are in the carrier's file)
-          and share_plus_one >= 0.85 (the +1 calibration still fits)
-    else  cost_basis.py's +1 needs re-tuning -- a decision for a person, not this tool.
+    PASS  match_rate >= 0.9            (most of our answered calls are in the carrier's file)
+          and share_basis_match >= 0.85 (the carrier billed exactly our trunk-cost seconds)
+    else  look at diff_histogram (carrier minus our billsec) before changing
+          cost_basis.py -- a decision for a person, not this tool.
 
 Usage (on the server, from python-services/ with the venv):
 
@@ -35,6 +37,7 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from billing.cost_basis import trunk_billable_seconds  # noqa: E402
 from billing.number_format import apply_bd_mnp, normalize_bd_msisdn  # noqa: E402
 
 PASS_SHARE = 0.85
@@ -63,6 +66,12 @@ class OurCall:
     callee: str
     start: datetime
     billsec: int
+    billmsec: Optional[int] = None   # FreeSWITCH-era rows; None before the cutover
+
+    @property
+    def trunk_basis(self) -> int:
+        """The seconds we accrue trunk cost on (what the carrier should bill)."""
+        return trunk_billable_seconds(self.billsec, self.billsec, self.billmsec)
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,8 @@ def summarise(pairs: list[Pair]) -> dict:
     both = [p for p in pairs if p.ours and p.theirs]
     diffs = Counter(p.theirs.billsec - p.ours.billsec for p in both)
     plus_one = diffs.get(1, 0) / len(both) if both else 0.0
+    basis_match = (sum(1 for p in both if p.theirs.billsec == p.ours.trunk_basis) / len(both)
+                   if both else 0.0)
     only_ours = sum(1 for p in pairs if p.ours and not p.theirs)
     return {
         "matched": len(both),
@@ -123,21 +134,24 @@ def summarise(pairs: list[Pair]) -> dict:
         "only_carrier": sum(1 for p in pairs if p.theirs and not p.ours),
         "diff_histogram": {str(d): n for d, n in sorted(diffs.items())},
         "share_plus_one": round(plus_one, 4),
+        "share_basis_match": round(basis_match, 4),
         "minutes_ours": round(sum(p.ours.billsec for p in pairs if p.ours) / 60, 2),
+        "minutes_trunk_basis": round(sum(p.ours.trunk_basis for p in pairs if p.ours) / 60, 2),
         "minutes_carrier": round(sum(p.theirs.billsec for p in pairs if p.theirs) / 60, 2),
     }
 
 
 def verdict(summary: dict) -> bool:
-    """PASS: most of our calls were found, and they bill at our billsec + 1 s."""
-    return summary["match_rate"] >= PASS_MATCH_RATE and summary["share_plus_one"] >= PASS_SHARE
+    """PASS: most of our calls were found, and the carrier billed exactly the seconds
+    we accrue trunk cost on (ceil of billmsec on FreeSWITCH; billsec + 1 before)."""
+    return summary["match_rate"] >= PASS_MATCH_RATE and summary["share_basis_match"] >= PASS_SHARE
 
 
 def load_our_calls(start: datetime, end: datetime, trunk_id: Optional[int]) -> list[OurCall]:
     from sqlalchemy import text
     from shared.database import get_sync_session_factory
 
-    sql = ("SELECT id, callee, call_start, billsec FROM call_records "
+    sql = ("SELECT id, callee, call_start, billsec, billmsec FROM call_records "
            "WHERE call_start >= :start AND call_start < :end AND billsec > 0")
     params = {"start": start, "end": end}
     if trunk_id is not None:
@@ -148,7 +162,8 @@ def load_our_calls(start: datetime, end: datetime, trunk_id: Optional[int]) -> l
         rows = session.execute(text(sql), params).fetchall()
     finally:
         session.close()
-    return [OurCall(id=r.id, callee=r.callee or "", start=r.call_start, billsec=int(r.billsec)) for r in rows]
+    return [OurCall(id=r.id, callee=r.callee or "", start=r.call_start, billsec=int(r.billsec),
+                    billmsec=None if r.billmsec is None else int(r.billmsec)) for r in rows]
 
 
 def main(argv=None) -> int:
@@ -166,7 +181,7 @@ def main(argv=None) -> int:
     theirs = [c for c in load_carrier_csv(args.carrier) if start <= c.start - shift < end and c.billsec > 0]
     summary = summarise(match_calls(load_our_calls(start, end, args.trunk), theirs,
                                     tolerance_s=args.tolerance, offset_s=args.offset))
-    summary["pass_rule"] = f"match_rate >= {PASS_MATCH_RATE} and share_plus_one >= {PASS_SHARE}"
+    summary["pass_rule"] = f"match_rate >= {PASS_MATCH_RATE} and share_basis_match >= {PASS_SHARE}"
     summary["pass"] = verdict(summary)
     print(json.dumps(summary, indent=2))
     return 0 if summary["pass"] else 1

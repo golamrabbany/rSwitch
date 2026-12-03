@@ -1,8 +1,9 @@
 """Carrier CDRs vs ours after the FreeSWITCH cutover.
 
 Before cutover the carrier billed exactly our billsec + 1 s on 89 % of calls
-(the calibration behind cost_basis.py's +1, commit e4583ed). This tool checks
-that FreeSWITCH's billsec keeps that relationship.
+(the calibration behind cost_basis.py's +1, commit e4583ed). On FreeSWITCH trunk
+cost rounds billmsec up instead; this tool checks the carrier bills exactly the
+seconds we accrue on (share_basis_match), which is billsec + 1 for older rows.
 """
 
 import json
@@ -103,3 +104,43 @@ def test_pass_needs_most_of_our_calls_matched():
     assert verdict(s) is False
     good = summarise(match_calls(our_calls, [theirs(c.callee, (c.start - T0).seconds, 31) for c in our_calls]))
     assert good["match_rate"] == 1.0 and verdict(good) is True
+
+
+# --- FreeSWITCH: compare against our trunk-cost basis, not billsec + 1 ---------
+# Trunk cost now rounds billmsec up (cost_basis.trunk_billable_seconds). The check
+# that matters is whether the carrier bills exactly that basis; for Asterisk-era
+# rows (billmsec None) the basis is still billsec + 1, so nothing changes there.
+
+from scripts.reconcile_carrier import verdict
+
+
+def fs(callee, sec, billmsec, cid=None):
+    return OurCall(id=cid or sec, callee=callee, start=T0 + timedelta(seconds=sec),
+                   billsec=billmsec // 1000, billmsec=billmsec)
+
+
+def test_freeswitch_calls_match_on_the_rounded_up_basis():
+    # 30.4 s -> basis 31; 30.0 s -> basis 30 (no +1). The carrier billed both exactly.
+    pairs = match_calls([fs("8801711000001", 100, 30400, 1), fs("8801711000002", 200, 30000, 2)],
+                        [theirs("8801711000001", 100, 31), theirs("8801711000002", 200, 30)])
+    s = summarise(pairs)
+    assert s["share_basis_match"] == 1.0
+    assert s["share_plus_one"] == 0.5          # still reported, no longer the rule
+    assert verdict(s)
+
+
+def test_asterisk_rows_keep_the_plus_one_rule():
+    pairs = match_calls([ours("8801711000001", 100, 30)], [theirs("8801711000001", 100, 31)])
+    assert summarise(pairs)["share_basis_match"] == 1.0
+
+
+def test_basis_mismatch_fails_the_verdict():
+    pairs = match_calls([fs("8801711000001", 100, 30000)], [theirs("8801711000001", 100, 31)])
+    s = summarise(pairs)
+    assert s["share_basis_match"] == 0.0
+    assert not verdict(s)
+
+
+def test_our_trunk_minutes_are_reported():
+    pairs = match_calls([fs("8801711000001", 100, 59001)], [theirs("8801711000001", 100, 60)])
+    assert summarise(pairs)["minutes_trunk_basis"] == 1.0

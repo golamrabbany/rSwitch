@@ -321,10 +321,24 @@ from the admin page.
 
   Pass: `match_rate ≥ 0.9` (most of our answered calls are in the carrier's file —
   otherwise the window, the CSV columns or the time basis is wrong; say whether the
-  carrier's `start` is seizure or answer time) **and** `share_plus_one ≥ 0.85`
-  (Asterisk era: 89 % of calls billed exactly billsec + 1). MNP-routed numbers
-  match on the form the carrier sees. Otherwise `billing/cost_basis.py`'s +1 needs re-tuning — a
-  decision, not something to change in the window.
+  carrier's `start` is seizure or answer time) **and** `share_basis_match ≥ 0.85`
+  (the carrier billed exactly the seconds we accrue trunk cost on: `ceil(billmsec)`
+  on FreeSWITCH, `billsec + 1` on Asterisk-era rows, where 89 % matched). MNP-routed
+  numbers match on the form the carrier sees. Otherwise read `diff_histogram` before
+  touching `billing/cost_basis.py` — a decision, not something to change in the window.
+- One-way audio from the dialer should fall from 7.4 % (Asterisk, 7 days to
+  2026-12-03). Cause, proved by capture: Asterisk sometimes answered the dialer with
+  the carrier-side `10.246.31.4` in its SDP (two default routes, no fixed media
+  address); FreeSWITCH pins each profile's `rtp-ip`. Check daily:
+
+  ```bash
+  mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "SELECT DATE(call_start) d,
+    COUNT(*) answered, ROUND(100*SUM(rtp_cust_rx_count=0 AND rtp_trunk_rx_count>0)/COUNT(*),1) one_way_pct
+    FROM call_records WHERE call_start >= CURDATE() - INTERVAL 3 DAY
+    AND call_flow='sip_to_trunk' AND billsec>0 GROUP BY d"
+  ```
+
+  Still several percent: capture one (headers only) and compare the SDP addresses.
 - Call Quality report: MES is now FreeSWITCH's quality %; jitter/RTT columns stay NULL.
 - Ops scripts (backup, monitor, status, disk-guard, logrotate) still describe
   Asterisk; replace them, then check the backup now saves FreeSWITCH:
