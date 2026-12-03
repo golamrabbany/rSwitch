@@ -6,6 +6,10 @@
       <!-- Only characters that cannot alter a bridge string (no , | { } [ ] : ^ or spaces).
            Anything else gets no route here, before it ever reaches the engine. -->
       <condition field="destination_number" expression="^([A-Za-z0-9_.+*#-]{1,64})$">
+        <!-- Some dialers set the RTP marker bit on every packet. FreeSWITCH flushes its
+             read buffer on each one, so all their audio reads as comfort noise and the
+             callee hears silence (Asterisk ignored the bit). Read when RTP starts. -->
+        <action application="set" data="rtp_manual_rtp_bugs=IGNORE_MARK_BIT"/>
         <action application="set" data="rswitch_script=route_outbound"/>
         <action application="socket" data="$${engine_esl_addr} async full"/>
       </condition>
