@@ -214,7 +214,11 @@ class FsMonitor:
         name = event.get("Event-Name", "")
         if name == "CHANNEL_CREATE":
             await self._on_create(event)
-        elif name in ("CHANNEL_ANSWER", "CHANNEL_BRIDGE"):
+        elif name == "CHANNEL_ANSWER":
+            await self._on_answer(event)
+        elif name == "CHANNEL_BRIDGE" and event.get("Answer-State") == "answered":
+            # FreeSWITCH bridges on the carrier's 183 (early media): that bridge is
+            # still ringing, so it must not start the call's talk time.
             await self._on_answer(event)
         elif name == "CHANNEL_HANGUP_COMPLETE":
             await self._on_hangup(event)

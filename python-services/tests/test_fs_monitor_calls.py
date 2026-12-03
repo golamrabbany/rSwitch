@@ -203,3 +203,47 @@ async def test_periodic_snapshot_survives_an_exception(monkeypatch):
     m._broadcast_snapshot = flaky
     await m._periodic_snapshot()
     assert calls["n"] >= 3
+
+
+def _early_bridge():
+    """RG bridges on the carrier's 183 (early media): CHANNEL_BRIDGE arrives while
+    the call is still ringing. Same event as the lab capture, minus the answer."""
+    e = dict(events("outbound_answered")[4])
+    assert e["Event-Name"] == "CHANNEL_BRIDGE"
+    e["Answer-State"] = "early"
+    e["Channel-Call-State"] = "EARLY"
+    return e
+
+
+async def test_bridge_during_early_media_is_still_ringing(mon):
+    m, ws = mon
+    a_leg, b_leg = events("outbound_answered")[:2]
+    await m.handle_event(a_leg)
+    await m.handle_event(b_leg)
+    await m.handle_event(_early_bridge())
+    [c] = m.get_active_calls_list()
+    assert c["state"] == "ringing"
+    assert c["answered_at"] is None and c["duration"] == 0
+    assert "call_answered" not in ws.types()
+    assert m.get_stats()["ringing"] == 1 and m.get_stats()["answered"] == 0
+
+
+async def test_duration_starts_at_the_answer_not_the_ring(mon, monkeypatch):
+    import monitoring.active_calls as ac
+    import monitoring.fs_monitor as fm
+    now = [1000.0]
+    monkeypatch.setattr(ac.time, "time", lambda: now[0])
+    monkeypatch.setattr(fm.time, "time", lambda: now[0])
+    m, ws = mon
+    a_leg, b_leg, b_answer = events("outbound_answered")[:3]
+    await m.handle_event(a_leg)
+    await m.handle_event(b_leg)
+    await m.handle_event(_early_bridge())
+    now[0] = 1020.0                       # 20 s of ringing
+    await m.handle_event(b_answer)        # the carrier's 200 OK
+    now[0] = 1025.0
+    [c] = m.get_active_calls_list()
+    assert c["state"] == "answered"
+    assert c["answered_at"] == 1020.0
+    assert c["duration"] == 5
+    assert ws.types() == ["call_start", "call_answered"]
