@@ -13,9 +13,13 @@ Schedule::command('billing:rate-calls --chunk=200')
     ->withoutOverlapping()
     ->runInBackground();
 
+// Closes CDRs the engine never finalised. Only calls older than the longest a call
+// can last (ABSOLUTE_TIMEOUT 14400 s = 4 h, plus a margin): the engine finalises a
+// CDR only while call_end is NULL, so closing a call that is still talking makes it
+// free (RG, 4 Dec 2026: at 5 minutes, every call longer than that went unbilled).
 Schedule::call(function () {
     \App\Models\CallRecord::where('status', 'in_progress')
-        ->where('call_start', '<', now()->subMinutes(5))
+        ->where('call_start', '<', now()->subMinutes(250))
         ->update([
             'status' => \Illuminate\Support\Facades\DB::raw("CASE WHEN disposition = 'ANSWERED' AND billsec > 0 THEN 'completed' ELSE 'unbillable' END"),
             'call_end' => \Illuminate\Support\Facades\DB::raw("COALESCE(call_end, call_start + INTERVAL GREATEST(duration, 1) SECOND)"),
