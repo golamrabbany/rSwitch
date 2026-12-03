@@ -64,6 +64,10 @@ class CallEndHandler:
         dial_status = await agi.get_variable("DIALSTATUS") or "CANCEL"
         answered_str = await agi.get_variable("ANSWEREDTIME") or ""
         dialed_str = await agi.get_variable("DIALEDTIME") or ""
+        # Exact talk time (FreeSWITCH billmsec) for trunk cost, which rounds up
+        # like the carrier; billsec below stays rounded down for the customer.
+        answered_msec = await agi.get_variable("ANSWEREDMSEC") or ""
+        billmsec = int(answered_msec) if answered_msec.isdecimal() else None
         # Legacy fallbacks (older calls / different dialplan paths).
         duration_str = answered_str or await agi.get_variable("CALL_DURATION") or "0"
         billsec_str = answered_str or await agi.get_variable("CALL_BILLSEC") or "0"
@@ -159,6 +163,7 @@ class CallEndHandler:
                     call_end = NOW(),
                     duration = :duration,
                     billsec = :billsec,
+                    billmsec = :billmsec,
                     disposition = :disposition,
                     hangup_cause = :hangup_cause,
                     status = :status,
@@ -175,6 +180,7 @@ class CallEndHandler:
                 "uuid": cdr_uuid,
                 "duration": duration,
                 "billsec": billsec,
+                "billmsec": billmsec,
                 "disposition": disposition,
                 "hangup_cause": hangup_cause,
                 "status": status,

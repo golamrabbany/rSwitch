@@ -180,3 +180,13 @@ def test_no_sip_code_keeps_freeswitch_cause():
 def test_unlisted_sip_codes_follow_asterisks_ranges():
     assert translate("HANGUPCAUSE", _failed(499, "NORMAL_UNSPECIFIED"), {}) == "127"
     assert translate("HANGUPCAUSE", _failed(599, "NORMAL_UNSPECIFIED"), {}) == "34"
+
+
+def test_answered_msec_is_the_raw_billmsec_when_answered():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_billmsec": "61999"}
+    assert translate("ANSWEREDMSEC", v, {}) == "61999"
+
+
+def test_answered_msec_is_empty_when_not_answered():
+    v = {"variable_originate_disposition": "NO_ANSWER", "variable_billmsec": "0"}
+    assert translate("ANSWEREDMSEC", v, {}) == ""

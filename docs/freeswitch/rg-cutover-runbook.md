@@ -201,6 +201,23 @@ sudo -u www-data php artisan optimize:clear && sudo -u www-data php artisan conf
 /var/www/rswitch/installer/cutover/preflight.sh /var/www/rswitch /root/fs-cutover-snapshot; echo "failed=$?"    # expect failed=0
 ```
 
+**2.2a Add `call_records.billmsec` and refresh the FreeSWITCH config**, before
+the preflight above is expected to pass. The column is nullable and last, so MySQL 8.0.46
+adds it instantly even on the partitioned table; the 3 s lock timeout keeps a waiting
+ALTER from holding up CDR writes (retry if it times out). The old engine ignores it;
+the new one writes it on every call end, so it must exist before 2.4.
+The config was staged in 1.4 from older code: re-install it (G.711 first to the carrier).
+
+```bash
+mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "SET SESSION lock_wait_timeout=3;
+  ALTER TABLE call_records ADD COLUMN billmsec INT UNSIGNED NULL, ALGORITHM=INSTANT;
+  INSERT INTO migrations (migration, batch) SELECT '2026_12_03_000002_add_billmsec_to_call_records',
+  COALESCE(MAX(batch),0)+1 FROM migrations WHERE NOT EXISTS (SELECT 1 FROM migrations
+  WHERE migration='2026_12_03_000002_add_billmsec_to_call_records');"
+bash -c '. /var/www/rswitch/installer/lib/freeswitch.sh && fs_install_config /var/www/rswitch'
+grep -c 'PCMU,PCMA,G729' /etc/freeswitch/sip_profiles/external.xml   # expect 2
+```
+
 **2.3 Stop Asterisk** (masked, NOT purged: rollback is then "start it again" —
 9 s in the rehearsal, no package manager. Purge only after section 5 passes).
 Note the time: the 20-min clock starts.

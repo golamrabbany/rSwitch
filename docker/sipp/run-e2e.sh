@@ -23,6 +23,10 @@ sql() { dc exec -T -e Q="$1" mysql sh -c 'mysql -usail -p"$MYSQL_PASSWORD" rswit
 fixture() { dc exec -T laravel.test php docker/sipp/e2e_fixture.php "$@"; }
 sipp_in() { local c=$1; shift; docker exec "$c" sipp "$@" >/dev/null 2>&1; }
 sipp_bg() { local c=$1; shift; docker exec -d "$c" sipp "$@"; }
+# First codec payload in the first SDP a SIPp container received (its -message_file).
+# The carrier takes the first codec it is offered: RG's carrier ends up on G.711
+# because Asterisk offers it first. FreeSWITCH must offer G.711 first too.
+first_offered_payload() { docker exec "$1" sh -c "grep -m1 '^m=audio' $2 2>/dev/null" | awk '{print $4}' | tr -d '\r'; }
 
 # The engine's Active Calls API, as Laravel reads it.
 active_calls() { dc exec -T laravel.test curl -s http://python-api:8000/api/active-calls 2>/dev/null; }
@@ -79,7 +83,8 @@ phone_call() { # phone_call <scenario.xml> <number> <user> <password> [talk_ms]
 }
 
 # --- 1. outbound answered -----------------------------------------------------------
-sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+docker exec e2e-carrier rm -f /tmp/s1.log
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s -trace_msg -message_file /tmp/s1.log
 phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 5000 &
 PHONE_PID=$!
 sleep 4   # ring 2 s + answered
@@ -92,11 +97,18 @@ check 1 "Active Calls: monitor connected" "True" "$(jq_py "$during" "d['ami_conn
 check 1 "Active Calls: empty after hangup" "0" "$(jq_py "$(active_calls)" "len(d['calls'])")"
 IFS=$'\t' read -r disp billsec duration flow rx_c rx_t <<<"$(latest "disposition, billsec, duration, call_flow, IFNULL(rtp_cust_rx_count,-1), IFNULL(rtp_trunk_rx_count,-1)")"
 check 1 "answered" "ANSWERED" "$disp"
+check 1 "carrier offered G.711 (PCMU) first" "0" "$(first_offered_payload e2e-carrier /tmp/s1.log)"
 check 1 "billsec 4..6" "1" "$([ "${billsec:-0}" -ge 4 ] && [ "${billsec:-0}" -le 6 ] && echo 1 || echo 0)" "billsec=$billsec"
 check 1 "duration >= billsec + 2 (ring)" "1" "$([ "${duration:-0}" -ge $(( ${billsec:-0} + 2 )) ] && echo 1 || echo 0)" "duration=$duration"
 check 1 "call_flow" "sip_to_trunk" "$flow"
 check 1 "customer leg RTP captured" "1" "$([ "${rx_c:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_c"
 check 1 "trunk leg RTP captured" "1" "$([ "${rx_t:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_t"
+# Quality columns the QoS report reads: loss + MES on both legs. Jitter and RTT stay
+# NULL on FreeSWITCH (no RFC 3550 jitter or RTT in its hangup stats; see rtp_qos.py).
+check 1 "QoS loss+MES captured on both legs" "4" "$(latest "(rtp_cust_rx_loss IS NOT NULL)+(rtp_cust_rx_mes IS NOT NULL)+(rtp_trunk_rx_loss IS NOT NULL)+(rtp_trunk_rx_mes IS NOT NULL)")"
+# Exact talk time kept for trunk cost; billsec is it rounded DOWN (customer billing).
+IFS=$'\t' read -r bms bs <<<"$(latest "IFNULL(billmsec,-1), billsec")"
+check 1 "billmsec stored, billsec = floor(billmsec/1000)" "1" "$([ "${bms:--1}" -gt 0 ] && [ $(( bms / 1000 )) -eq "${bs:-0}" ] && echo 1 || echo 0)" "billmsec=$bms billsec=$bs"
 for _ in $(seq 1 20); do [ "$(latest "total_cost > 0")" = "1" ] && break; sleep 0.5; done
 check 1 "rated (total_cost > 0)" "1" "$(latest "total_cost > 0")"
 
@@ -269,10 +281,13 @@ bq() { sql "SELECT $1 FROM broadcast_numbers WHERE id=$NUMBER_ID"; }
 run_broadcast() { dc exec -T python-worker python -c "from broadcast.tasks import process_broadcast; process_broadcast.delay($BROADCAST_ID)" >/dev/null 2>&1; }
 
 # (a) simple message, answered
-sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
+docker exec e2e-carrier rm -f /tmp/s14.log
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s -trace_msg -message_file /tmp/s14.log
 eval "$(fixture broadcast simple 30)"; run_broadcast
 for _ in $(seq 1 60); do [ "$(bq status)" = "completed" ] && break; sleep 0.5; done
 check 14 "simple: number completed" "completed" "$(bq status)"
+# No caller leg to inherit from: the profile's order decides.
+check 14 "simple: carrier offered G.711 (PCMU) first" "0" "$(first_offered_payload e2e-carrier /tmp/s14.log)"
 for _ in $(seq 1 30); do [ "$(sql "SELECT status FROM broadcasts WHERE id=$BROADCAST_ID")" = "completed" ] && break; sleep 0.5; done
 check 14 "simple: broadcast completed" "completed" "$(sql "SELECT status FROM broadcasts WHERE id=$BROADCAST_ID")"
 check 14 "simple: CDR billed" "1" "$(sql "SELECT COUNT(*) FROM call_records WHERE broadcast_id=$BROADCAST_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND total_cost > 0")"

@@ -154,6 +154,17 @@ else
     bad "From domain(s) not on any trunk: $(echo "$lost" | tr '\n' ' ')(set trunks.from_domain)"
 fi
 
+echo "5b. CDR millisecond column"
+# The FreeSWITCH engine writes call_records.billmsec when a call ends: without the
+# column every CDR finalisation fails. Runbook 2.2a adds it.
+if ! col=$(app_sql "SHOW COLUMNS FROM call_records LIKE 'billmsec'"); then
+    bad "cannot query call_records"
+elif [[ -z "$col" ]]; then
+    bad "call_records.billmsec missing (runbook 2.2a)"
+else
+    ok "call_records.billmsec present"
+fi
+
 echo "6. Ports"
 listeners=$(ss -ltnupH 2>/dev/null)
 for port in 5060 8021 8084; do

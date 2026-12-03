@@ -93,8 +93,9 @@ def _remote_addr(v: dict) -> Optional[str]:
 
 
 def _billsec(v: dict) -> Optional[str]:
-    # Asterisk truncates to whole seconds; the carrier +1s calibration in
-    # billing/cost_basis.py was measured against that, so keep truncating.
+    # Whole seconds rounded DOWN: what the customer is billed on (unchanged from
+    # Asterisk). The exact billmsec is stored too (ANSWEREDMSEC) for trunk cost,
+    # which rounds up like the carrier (billing/cost_basis.py).
     raw = v.get("variable_billmsec")
     if raw is None or raw == "":
         return None
@@ -175,6 +176,16 @@ def _rtp_summary(v: dict) -> Optional[str]:
     return summary_from_freeswitch(v) or None
 
 
+def _answeredmsec(v: dict) -> Optional[str]:
+    """Talk time in milliseconds, exact (for trunk cost); "" when not answered."""
+    if not v.get("variable_originate_disposition"):
+        return None
+    if dial_status(v["variable_originate_disposition"]) != "ANSWER":
+        return ""
+    raw = v.get("variable_billmsec")
+    return raw if raw and raw.isdecimal() else "0"
+
+
 def _answeredtime(v: dict) -> Optional[str]:
     if not v.get("variable_originate_disposition"):
         return None
@@ -190,6 +201,7 @@ _TABLE = {
     "DIALSTATUS": lambda v: (dial_status(v["variable_originate_disposition"])
                              if v.get("variable_originate_disposition") else None),
     "ANSWEREDTIME": _answeredtime,
+    "ANSWEREDMSEC": _answeredmsec,
     "DIALEDTIME": lambda v: v.get("variable_duration") or None,
     "CALLERID(num)": lambda v: v.get("Caller-Caller-ID-Number"),
     "CHANNEL(uniqueid)": lambda v: v.get("Unique-ID"),

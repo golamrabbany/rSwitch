@@ -22,8 +22,14 @@
     <param name="accept-blind-reg" value="false"/>
     <param name="accept-blind-auth" value="false"/>
 
-    <param name="inbound-codec-prefs" value="G729,PCMA,PCMU"/>
-    <param name="outbound-codec-prefs" value="G729,PCMA,PCMU"/>
+    <!-- G.711 first. Calls from a phone offer the phone's codec first anyway
+         (FreeSWITCH puts the caller's codec ahead of these), but calls with no
+         caller leg (voice broadcast originate) offer exactly this order, and the
+         carrier takes the first codec offered. RG's carrier runs G.711 today
+         (Asterisk offers it first); G.729 tolerates the carrier's ~4% packet loss
+         worst, so it stays last. -->
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,G729"/>
+    <param name="outbound-codec-prefs" value="PCMU,PCMA,G729"/>
     <param name="inbound-codec-negotiation" value="generous"/>
 
     <param name="NDLB-force-rport" value="safe"/>

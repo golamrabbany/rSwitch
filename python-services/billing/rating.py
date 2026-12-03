@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from billing.trie import PrefixTrie
 from billing.exceptions import RateNotFoundException
 from billing.number_format import normalize_bd_msisdn
-from billing.cost_basis import billable_seconds, trunk_billable_seconds
+from billing.cost_basis import billable_seconds, trunk_billable_seconds_for
 from shared.models.rate import Rate
 from shared.models.rate_group import RateGroup
 from shared.models.call_record import CallRecord
@@ -331,7 +331,7 @@ class RatingService:
         # billing.cost_basis.trunk_billable_seconds.
         if outgoing_rate:
             cost = self.calculate_cost(
-                trunk_billable_seconds(cdr.billsec, cdr.duration), outgoing_rate
+                trunk_billable_seconds_for(cdr), outgoing_rate
             )
             cdr.trunk_cost = cost.total_cost
         else:
@@ -519,7 +519,7 @@ class RatingService:
             # reseller (cost) charges also stay on billsec above.
             trunk_cost = (
                 self.calculate_cost(
-                    trunk_billable_seconds(cdr.billsec, cdr.duration), rates.trunk
+                    trunk_billable_seconds_for(cdr), rates.trunk
                 )
                 if rates.trunk
                 else CostResult(

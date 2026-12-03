@@ -43,7 +43,7 @@ def billable_seconds(billsec: int, min_duration: int = 0, billing_increment: int
     return math.ceil(effective / increment) * increment
 
 
-def trunk_billable_seconds(billsec: int, duration: int) -> int:
+def trunk_billable_seconds(billsec: int, duration: int, billmsec=None) -> int:
     """Return the seconds the carrier bills the trunk cost on.
 
     ``duration`` is accepted (not used) so call sites read
@@ -80,7 +80,19 @@ def trunk_billable_seconds(billsec: int, duration: int) -> int:
     talk = int(billsec)
     if talk <= 0:
         return 0
+    if billmsec is not None:
+        # FreeSWITCH: the exact talk time is known. Round it UP to whole
+        # seconds, as the carrier does; an answered call is at least 1 s (the
+        # glare case: answered with sub-second or no reported talk).
+        return max(1, math.ceil(int(billmsec) / 1000))
+    # Asterisk-era CDR: the fraction was truncated away; +1 is the measured fix.
     return talk + 1
+
+
+def trunk_billable_seconds_for(cdr) -> int:
+    """``trunk_billable_seconds`` for a CDR row, using its ``billmsec`` when the
+    switch recorded one (FreeSWITCH) and the +1 rule when not (Asterisk)."""
+    return trunk_billable_seconds(cdr.billsec, cdr.duration, getattr(cdr, "billmsec", None))
 
 
 MAX_CALL_SECONDS = 14400  # 4 h: the longest call the switch allows
