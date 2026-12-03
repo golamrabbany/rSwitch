@@ -150,6 +150,40 @@ async def test_outbound_failover_on_busy(handlers):
     assert conn.local_vars["DIALSTATUS"] == "ANSWER"
 
 
+class FakeSession:
+    """Records the SQL the flow runs (statement text + parameters)."""
+
+    def __init__(self):
+        self.statements: list[tuple[str, dict]] = []
+        self.commits = 0
+
+    def execute(self, stmt, params=None):
+        self.statements.append((str(stmt), dict(params or {})))
+
+    def commit(self):
+        self.commits += 1
+
+    def trunk_updates(self):
+        return [p for sql, p in self.statements if "outgoing_trunk_id" in sql and "UPDATE" in sql]
+
+
+async def test_failover_moves_the_cdr_to_the_failover_trunk(handlers):
+    # The CDR is written with the primary trunk before dialling. When the call goes
+    # out through the failover trunk, its trunk cost must use the failover trunk.
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    session = FakeSession()
+    await flows.run_outbound(FakeConn(["USER_BUSY", "SUCCESS"]), session)
+    assert session.trunk_updates() == [{"tid": 7, "uuid": "u1"}]
+    assert session.commits >= 1
+
+
+async def test_cdr_trunk_unchanged_when_primary_answers(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    session = FakeSession()
+    await flows.run_outbound(FakeConn(["SUCCESS"]), session)
+    assert session.trunk_updates() == []
+
+
 async def test_outbound_no_failover_when_answered(handlers):
     handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
     conn = FakeConn(["SUCCESS"])

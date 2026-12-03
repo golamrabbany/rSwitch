@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from call_control.connection import CallConnection
 from call_control.dialstring import sip_user, trunk
+from billing.cost_basis import affordable_seconds
 from billing.number_format import (
     normalize_bd_msisdn,
     apply_bd_mnp,
@@ -58,19 +59,23 @@ def _ip_allowed(src_ip: str, allowed_ips) -> bool:
 
 
 def _weighted_select(routes):
-    """Select a route using weighted random among same-priority candidates.
+    """Select a route using weighted random among the best candidates.
     Routes are already sorted by prefix length DESC, priority ASC, weight DESC.
-    Pick from routes sharing the best (lowest) priority using weight as probability."""
+    Candidates share the longest matching prefix AND its best (lowest) priority;
+    weight is the probability among them. A shorter prefix never joins the pool:
+    a generic '880' route must not take calls a specific '88017' route covers
+    (it is still a failover candidate, see `remaining` in the handler)."""
     import random
 
     if len(routes) == 1:
         return routes[0]
 
-    # Get the best priority (already sorted)
+    # Longest prefix, then its best priority (already sorted)
+    best_len = len(routes[0].prefix)
     best_priority = routes[0].priority
 
-    # Filter candidates with same priority
-    candidates = [r for r in routes if r.priority == best_priority]
+    candidates = [r for r in routes
+                  if len(r.prefix) == best_len and r.priority == best_priority]
 
     if len(candidates) == 1:
         return candidates[0]
@@ -442,7 +447,8 @@ class OutboundCallHandler:
         if bill_rate_group_id:
             client_rate_row = session.execute(
                 text("""
-                    SELECT rate_per_minute FROM rates
+                    SELECT rate_per_minute, min_duration, billing_increment, connection_fee
+                    FROM rates
                     WHERE rate_group_id = :rg_id
                     AND status = 'active'
                     AND effective_date <= CURDATE()
@@ -464,16 +470,29 @@ class OutboundCallHandler:
 
         rate_per_minute = Decimal(str(client_rate_row.rate_per_minute))
 
-        # 4c. Credit control: cap call duration for prepaid users by affordable seconds.
+        # 4c. Credit control: a prepaid call may last only as long as the balance
+        # pays for, under the rate's increment policy and connection fee
+        # (billing.cost_basis.affordable_seconds). Not even the first block
+        # affordable -> refused. The old cap was max(60, balance / rate): a zero
+        # balance talked for a free minute.
         if bill_billing_type == "prepaid" and rate_per_minute > 0:
             available_balance = Decimal(str(bill_balance or 0)) + Decimal(str(bill_credit_limit or 0))
-            rate_per_second = rate_per_minute / Decimal("60")
-            if rate_per_second > 0:
-                max_seconds = int(available_balance / rate_per_second)
-                # Cap at 4 hours max, minimum 60 seconds
-                max_seconds = max(60, min(max_seconds, 14400))
-                await agi.set_variable("RSWITCH_MAX_DURATION", str(max_seconds))
-                await agi.verbose(f"rSwitch: Credit control max_duration={max_seconds}s")
+            max_seconds = affordable_seconds(
+                available_balance, rate_per_minute,
+                client_rate_row.min_duration, client_rate_row.billing_increment,
+                client_rate_row.connection_fee,
+            )
+            if max_seconds <= 0:
+                await agi.verbose(
+                    f"rSwitch: balance {available_balance} does not cover the first "
+                    f"billable block at {rate_per_minute}/min — call blocked")
+                await self._reject(agi, session, "NO_BALANCE",
+                                   caller=caller_id, callee=extension, src_ip=src_ip,
+                                   user_agent=user_agent, sip_id=row.id,
+                                   user_id=row.uid, reseller_id=row.parent_id)
+                return
+            await agi.set_variable("RSWITCH_MAX_DURATION", str(max_seconds))
+            await agi.verbose(f"rSwitch: Credit control max_duration={max_seconds}s")
 
         # 5. Check daily limits (against the billed party)
         if bill_daily_call_limit or bill_daily_spend_limit:

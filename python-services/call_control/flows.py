@@ -19,6 +19,8 @@ import time
 import unicodedata
 from typing import Optional
 
+from sqlalchemy import text
+
 from call_control.broadcast_handler import BroadcastCallHandler
 from call_control.call_end_handler import CallEndHandler
 from call_control.dialstring import trunk_id
@@ -123,8 +125,27 @@ async def run_outbound(conn, session) -> None:
     # left the dialplan for the hangup handler), so CANCEL ends the call too.
     if status not in ("ANSWER", "CANCEL") and failover:
         logger.info(f"{conn.get_unique_id()}: primary trunk failed ({status}), trying failover")
+        _cdr_to_failover_trunk(session, await _var(conn, "CDR_UUID"), failover)
         await dial(conn, failover, timeout, trunk_leg=True, cli_num=cli_num, cli_name=cli_name)
     await finish(conn, session)
+
+
+def _cdr_to_failover_trunk(session, cdr_uuid: str, failover: str) -> None:
+    """The CDR was written with the primary trunk before dialling. Once the call
+    goes out through the failover trunk, the CDR must name that trunk: trunk cost
+    (rating.py: cdr.outgoing_trunk_id) is priced on it. Asterisk kept the primary
+    id, so failover calls were costed at the wrong carrier's rate."""
+    tid = trunk_id(failover)
+    if session is None or not cdr_uuid or tid is None:
+        return
+    try:
+        session.execute(
+            text("UPDATE call_records SET outgoing_trunk_id = :tid WHERE uuid = :uuid"),
+            {"tid": tid, "uuid": cdr_uuid},
+        )
+        session.commit()
+    except Exception as e:  # never block the failover dial on a CDR write
+        logger.error(f"{cdr_uuid}: could not move CDR to failover trunk {tid}: {e}")
 
 
 # --- inbound: [from-trunk] -----------------------------------------------------

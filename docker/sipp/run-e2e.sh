@@ -131,8 +131,9 @@ phone_call uac_call.xml 99951234 "$SIP_A" "$SIP_A_PW" 3000
 settle
 IFS=$'\t' read -r disp trunk rx_t <<<"$(latest "disposition, outgoing_trunk_id, IFNULL(rtp_trunk_rx_count,-1)")"
 check 5 "answered on failover" "ANSWERED" "$disp"
-# Same as on Asterisk: the CDR keeps the PRIMARY trunk even when failover answers.
-check 5 "CDR trunk = primary (existing behaviour)" "$TRUNK503_ID" "$trunk"
+# The call went out through the failover trunk, so its trunk cost must be priced
+# on it (Asterisk kept the primary id: wrong carrier rate on every failover call).
+check 5 "CDR trunk = the failover trunk that carried the call" "$TRUNK_ID" "$trunk"
 check 5 "trunk RTP from the answering leg" "1" "$([ "${rx_t:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_t"
 
 # --- 6. inbound DID to a registered phone ---------------------------------------------
@@ -169,14 +170,16 @@ check 7 "403 from FreeSWITCH" "1" "$([ "$(cat /tmp/e2e_403 2>/dev/null || echo 0
 check 7 "no CDR" "$before" "$(cdr_count)"
 
 # --- 8. no balance: rejected with the prompt and a FAILED CDR -----------------------------
-# Admission rejects only when balance + credit < min_balance_for_calls (default 0), so a
-# balance of exactly 0 is still admitted with a 60 s minimum cap; -1 is refused.
-fixture balance -1
-phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
-sleep 3
-IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
-check 8 "rejected" "FAILED" "$disp"
-check 8 "reason NO_BALANCE" "NO_BALANCE" "$cause"
+# A prepaid call is admitted only if the balance pays at least the first billable
+# block at the destination's rate. Exactly 0 is refused (it used to get a free 60 s).
+for bal in 0 -1; do
+  fixture balance "$bal"
+  phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+  sleep 3
+  IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
+  check 8 "balance $bal rejected" "FAILED" "$disp"
+  check 8 "balance $bal reason NO_BALANCE" "NO_BALANCE" "$cause"
+done
 fixture balance 100
 
 # --- 9. recording ------------------------------------------------------------------------
