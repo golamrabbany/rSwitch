@@ -44,6 +44,7 @@ def events(group):
 def mon():
     m = FsMonitor(
         trunk_lookup=lambda ip: "trunk-both-45" if ip == "172.18.0.7" else None,
+        trunk_name_lookup=lambda endpoint: {"trunk-both-45": "MMCL-001"}.get(endpoint),
         client_lookup=lambda sip: {"7770001": "E2E client"}.get(sip, ""),
         cli_lookup=lambda uid, linked: None,
     )
@@ -66,7 +67,7 @@ async def test_outbound_call_is_one_row_with_phone_and_trunk(mon):
     assert c["call_flow"] == "outbound"
     assert c["sip_account"] == "7770001"
     assert c["client"] == "E2E client"
-    assert c["trunk"].startswith("trunk-both-")
+    assert c["trunk"] == "MMCL-001"   # the trunk's name, not its gateway (trunk-both-45)
     assert c["state"] == "answered"
     assert c["caller"] == "7770001" and c["callee"] == "99912345"
     assert m.get_stats() == {"total": 1, "answered": 1, "ringing": 0, "inbound": 0, "outbound": 1}
@@ -100,7 +101,7 @@ async def test_inbound_call_names_the_trunk_and_the_phone(mon):
     await replay(m, "inbound", upto=5)
     [c] = m.get_active_calls_list()
     assert c["call_flow"] == "inbound"
-    assert c["trunk"] == "trunk-both-45"
+    assert c["trunk"] == "MMCL-001"
     assert c["sip_account"] == "7770001"
     assert c["state"] == "answered"
     assert m.get_stats()["inbound"] == 1
@@ -247,3 +248,18 @@ async def test_duration_starts_at_the_answer_not_the_ring(mon, monkeypatch):
     assert c["answered_at"] == 1020.0
     assert c["duration"] == 5
     assert ws.types() == ["call_start", "call_answered"]
+
+
+async def test_unknown_trunk_falls_back_to_the_gateway_name():
+    m = FsMonitor(trunk_lookup=lambda ip: None, client_lookup=lambda s: "",
+                  cli_lookup=lambda u, l: None, trunk_name_lookup=lambda endpoint: None)
+    await replay(m, "outbound_answered", upto=5)
+    [c] = m.get_active_calls_list()
+    assert c["trunk"] == "trunk-both-45"
+
+
+async def test_snapshot_names_the_outbound_trunk(mon):
+    m, _ = mon
+    await m.load_snapshot((FIX / "channels_midcall.json").read_text())
+    [c] = m.get_active_calls_list()
+    assert c["trunk"] == "MMCL-001"

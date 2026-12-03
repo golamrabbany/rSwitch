@@ -34,6 +34,8 @@ _RECONNECT_SECONDS = 5
 _SNAPSHOT_SECONDS = 10
 _REG_RESYNC_SECONDS = 30
 _SOFIA_REG_STATUS = "sofia xmlstatus profile internal reg"
+_GATEWAY_IN_DIAL = re.compile(r"sofia/gateway/([A-Za-z0-9_.-]+)/")
+_TRUNK_NAME_TTL = 300
 
 
 async def esl_api(host: str, port: int, password: str, command: str, timeout: float = 5.0) -> str:
@@ -121,12 +123,14 @@ class FsMonitor:
     def __init__(self, *, trunk_lookup: Optional[Callable[[str], Optional[str]]] = None,
                  client_lookup: Optional[Callable[[str], str]] = None,
                  cli_lookup: Optional[Callable[[str, str], Optional[str]]] = None,
-                 registration_writer: Optional[Callable[[str, str], None]] = None):
+                 registration_writer: Optional[Callable[[str, str], None]] = None,
+                 trunk_name_lookup: Optional[Callable[[str], Optional[str]]] = None):
         self.settings = get_settings()
         self._trunk_lookup = trunk_lookup or self._db_trunk_for_ip
         self._client_lookup = client_lookup or self._db_client_for_sip
         self._cli_lookup = cli_lookup or self._redis_cli_owner
         self._registration_writer = registration_writer or self._db_write_registration
+        self._trunk_name_lookup = trunk_name_lookup or self._db_trunk_name
         self._legs: dict[str, ActiveCall] = {}   # every leg, by FreeSWITCH Unique-ID
         self._rows: dict[str, ActiveCall] = {}   # one per call, by caller-leg UUID (= linked_id)
         self._registered_contacts: dict[str, dict] = {}
@@ -257,7 +261,7 @@ class FsMonitor:
         self._legs[uid] = leg
         row = self._rows[linked]
         if leg.trunk and not row.trunk:
-            row.trunk = leg.trunk
+            row.trunk = self._trunk_label(leg.trunk)
         if not leg.trunk and row.call_flow == "inbound" and not row.sip_account:
             # Inbound call ringing a phone: show which SIP account.
             row.sip_account = _user_part(leg.channel)
@@ -271,7 +275,7 @@ class FsMonitor:
             leg.client = self._client_lookup(leg.sip_account)
         elif profile == "external":
             leg.call_flow = "inbound"
-            leg.trunk = self._trunk_lookup(e.get("variable_sip_network_ip", "")) or ""
+            leg.trunk = self._trunk_label(self._trunk_lookup(e.get("variable_sip_network_ip", "")) or "")
 
     async def _on_answer(self, e: dict) -> None:
         leg = self._legs.get(e.get("Unique-ID", ""))
@@ -472,7 +476,10 @@ class FsMonitor:
                     leg.client = self._client_lookup(leg.sip_account)
                 elif profile == "external":
                     leg.call_flow = "inbound"
-                    leg.trunk = self._trunk_lookup(r.get("ip_addr", "")) or ""
+                    leg.trunk = self._trunk_label(self._trunk_lookup(r.get("ip_addr", "")) or "")
+                gw = _GATEWAY_IN_DIAL.search(r.get("application_data", "") or "")
+                if gw and not leg.trunk:
+                    leg.trunk = self._trunk_label(gw.group(1))
                 calls[uid] = leg
             else:
                 leg.linked_id = r.get("call_uuid") or uid
@@ -545,6 +552,37 @@ class FsMonitor:
         self._ws_clients -= dead
 
     # --- lookups (real implementations; tests inject their own) ---------------------
+
+    def _trunk_label(self, endpoint: str) -> str:
+        """What the Active Calls page shows: the trunk's name (e.g. MMCL-001), not
+        FreeSWITCH's gateway name (trunk-both-4). The gateway name if unknown."""
+        if not endpoint:
+            return ""
+        try:
+            name = self._trunk_name_lookup(endpoint)
+        except Exception:
+            name = None
+        return name or endpoint
+
+    def _db_trunk_name(self, endpoint: str) -> Optional[str]:
+        from call_control.dialstring import trunk_id
+        tid = trunk_id(f"sofia/gateway/{endpoint}/0")
+        if tid is None:
+            return None
+        cache = self.__dict__.setdefault("_trunk_name_cache", {})
+        hit = cache.get(tid)
+        if hit and time.time() - hit[1] < _TRUNK_NAME_TTL:
+            return hit[0]
+        try:
+            from sqlalchemy import text
+            from shared.database import get_sync_engine
+            with get_sync_engine().connect() as conn:
+                row = conn.execute(text("SELECT name FROM trunks WHERE id = :id"), {"id": tid}).first()
+        except Exception:
+            return hit[0] if hit else None
+        name = (row.name if row else None) or None
+        cache[tid] = (name, time.time())
+        return name
 
     def _enrich_cli(self, call: ActiveCall) -> None:
         """Random CLI policy: show the presented CLI's owner, as the AMI listener did."""
