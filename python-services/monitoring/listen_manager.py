@@ -1,22 +1,15 @@
-"""Live-listen session management + AudioSocket TCP server.
+"""Live-listen session management.
 
-Each listen session opens one or two ChanSpy/AudioSocket legs (left = caller,
-right = callee). Asterisk connects OUT to AudioSocketServer; we relay each
-leg's SLIN PCM to the browser WebSocket prefixed with a 1-byte side marker
-(0x00 = left, 0x01 = right). Closing the AudioSocket writer ends the spy.
+Each listen session has a left (caller) and right (callee) audio id. FreeSWITCH's
+mod_audio_stream forks the call's audio to the engine (monitoring/fs_listen.py),
+which feeds each side's SLIN PCM here; we relay it to the browser WebSocket
+prefixed with a 1-byte side marker (0x00 = left, 0x01 = right). Closing a
+session's writer stops the audio fork, never the call.
 """
-import asyncio
 import logging
 import time
 from typing import Callable, Optional
 
-from shared.audiosocket_protocol import (
-    AudioSocketFrameDecoder,
-    TYPE_UUID,
-    TYPE_AUDIO,
-    TYPE_TERMINATE,
-    uuid_bytes_to_str,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +85,7 @@ class ListenSessionManager:
         return idx[0] if idx else None
 
     async def end_from_call(self, session_id):
-        """The Asterisk call ended (AudioSocket closed): notify the browser so
+        """The call ended (FreeSWITCH closed the audio stream): notify the browser so
         it can auto-close, close its WebSocket, then tear down."""
         s = self._sessions.get(session_id)
         if s is not None:
@@ -124,55 +117,3 @@ class ListenSessionManager:
             self._audit_writer(s.uid, s.linked_id, seconds)
         except Exception as e:
             logger.warning(f"listen-stop audit failed: {e}")
-
-
-class AudioSocketServer:
-    """asyncio TCP server that Asterisk's AudioSocket channel connects to."""
-
-    def __init__(self, host, port, manager: ListenSessionManager,
-                 on_socket_close: Callable[[str], None]):
-        self._host = host
-        self._port = port
-        self._manager = manager
-        self._on_socket_close = on_socket_close
-        self._server = None
-
-    async def start(self):
-        self._server = await asyncio.start_server(
-            self._handle, self._host, self._port
-        )
-        logger.info(f"AudioSocket server listening on {self._host}:{self._port}")
-
-    async def _handle(self, reader, writer):
-        decoder = AudioSocketFrameDecoder()
-        as_uuid = None
-        peer = writer.get_extra_info("peername")
-        logger.info(f"AudioSocket: inbound connection from {peer}")
-        audio_frames = 0
-        try:
-            while True:
-                data = await reader.read(4096)
-                if not data:
-                    break
-                for ftype, payload in decoder.feed(data):
-                    if ftype == TYPE_UUID:
-                        as_uuid = uuid_bytes_to_str(payload)
-                        matched = self._manager.session_id_for_uuid(as_uuid) is not None
-                        logger.info(f"AudioSocket: handshake uuid={as_uuid} session_matched={matched}")
-                        self._manager.on_connect(as_uuid, writer)
-                    elif ftype == TYPE_AUDIO and as_uuid:
-                        audio_frames += 1
-                        if audio_frames == 1:
-                            logger.info(f"AudioSocket: first audio frame uuid={as_uuid} len={len(payload)}")
-                        await self._manager.on_audio(as_uuid, payload)
-                    elif ftype == TYPE_TERMINATE:
-                        break
-        except Exception as e:
-            logger.debug(f"AudioSocket connection error: {e}")
-        finally:
-            try:
-                writer.close()
-            except Exception:
-                pass
-            if as_uuid:
-                self._on_socket_close(as_uuid)

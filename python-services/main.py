@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -29,6 +29,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+from shared.background import spawn
 from shared.config import get_settings
 from shared.redis_client import get_redis
 from shared.database import get_session
@@ -44,15 +45,14 @@ from billing.balance import BalanceService
 import celery_app  # noqa: F401,E402
 
 from billing.tasks import rate_and_charge, rate_batch
-from monitoring.ami_listener import get_ami_listener
+from monitoring.fs_monitor import get_monitor
 import time
 import uuid as uuid_mod
-from monitoring.listen_manager import ListenSessionManager, AudioSocketServer
+from monitoring import fs_listen
+from monitoring.listen_manager import ListenSessionManager
 from monitoring.listen_audit import write_listen_stop
 from shared.listen_auth import verify_listen_token
 
-LISTEN_AUDIOSOCKET_HOST = "127.0.0.1"
-LISTEN_AUDIOSOCKET_PORT = 4574
 
 _listen_manager = ListenSessionManager(max_sessions=3, audit_writer=write_listen_stop)
 
@@ -78,40 +78,29 @@ async def lifespan(app: FastAPI):
     rating_service = RatingService(redis_client)
     balance_service = BalanceService()
 
-    # Connect AMI listener
-    ami = get_ami_listener()
-    try:
-        await ami.connect()
-    except Exception as e:
-        logger.warning(f"AMI connection failed (will retry): {e}")
+    # Live call / registration / trunk state from FreeSWITCH (replaces the AMI listener)
+    await get_monitor().connect()
 
     # Start Redis subscriber for Laravel events
-    asyncio.create_task(_listen_laravel_events())
+    spawn(_listen_laravel_events(), name="laravel-events")
 
-    # Start FastAGI server for call control
-    from call_control.agi_server import start_agi_server
-    asyncio.create_task(start_agi_server("0.0.0.0", 4573))
+    # Call control: FreeSWITCH connects to the ESL server once per call
+    # (replaces FastAGI on 4573), and trunk-leg RTP stats arrive as hangup
+    # events on an inbound ESL subscription.
+    from call_control.esl_server import start_esl_server
+    from call_control.leg_events import run_leg_event_listener
+    call_settings = get_settings()
+    spawn(start_esl_server(call_settings.engine_esl_host, call_settings.engine_esl_port), name="esl-server")
+    spawn(run_leg_event_listener(), name="leg-event-listener")
 
-    # Start the AudioSocket server for live-listen
-    def _on_socket_close(as_uuid: str):
-        session_id = _listen_manager.session_id_for_uuid(as_uuid)
-        if session_id:
-            try:
-                asyncio.create_task(_listen_manager.end_from_call(session_id))
-            except RuntimeError:
-                pass  # event loop already closing (process shutdown)
-
-    audiosocket_server = AudioSocketServer(
-        LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
-        _listen_manager, _on_socket_close,
-    )
-    await audiosocket_server.start()
+    # Live listening: FreeSWITCH's mod_audio_stream connects to /ws/fs-audio/<id>
+    # (no AudioSocket server any more).
 
     logger.info("Python billing + call control service started")
     yield
 
     # Shutdown
-    await ami.disconnect()
+    await get_monitor().disconnect()
     logger.info("Python billing service stopped")
 
 
@@ -271,8 +260,8 @@ async def trigger_restore_archive(request: dict):
 
 @app.get("/api/active-calls")
 async def get_active_calls():
-    """Get active calls from Asterisk AMI (REST fallback)."""
-    ami = get_ami_listener()
+    """Active calls from the FreeSWITCH event listener (REST fallback for the WebSocket)."""
+    ami = get_monitor()
     return {
         "calls": ami.get_active_calls_list(),
         "stats": ami.get_stats(),
@@ -282,8 +271,8 @@ async def get_active_calls():
 
 @app.get("/api/contacts")
 async def get_contacts():
-    """Get all registered SIP contacts from Asterisk AMI (real-time)."""
-    ami = get_ami_listener()
+    """All registered SIP contacts, as FreeSWITCH reports them (real-time)."""
+    ami = get_monitor()
     return ami.get_registered_contacts()
 
 
@@ -291,7 +280,6 @@ async def get_contacts():
 async def get_contacts_status(request: dict):
     """
     Check registration status for specific SIP usernames.
-    Replaces the PHP shell_exec('sudo asterisk -rx "pjsip show contacts"') approach.
 
     Request: {"usernames": ["100090", "100001", ...]}
     Response: {"100090": {"ip": "37.111.242.90", "status": "Avail"}, ...}
@@ -300,7 +288,7 @@ async def get_contacts_status(request: dict):
     if not usernames:
         return {}
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     all_contacts = ami.get_registered_contacts()
 
     result = {}
@@ -330,7 +318,7 @@ async def websocket_live_calls(websocket: WebSocket):
     """
     await websocket.accept()
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     ami.register_client(websocket)
 
     try:
@@ -370,6 +358,20 @@ async def websocket_live_calls(websocket: WebSocket):
         ami.unregister_client(websocket)
 
 
+@app.websocket("/ws/fs-audio/{stream_id}")
+async def websocket_fs_audio(websocket: WebSocket, stream_id: str):
+    """FreeSWITCH's mod_audio_stream sends a listened-to call's audio here."""
+    await fs_listen.handle_audio_ws(
+        websocket, stream_id, get_listen_manager(), secret=get_settings().listen_stream_secret,
+    )
+
+
+async def _fs_api(command: str) -> str:
+    from monitoring.fs_monitor import esl_api
+    s = get_settings()
+    return await esl_api(s.fs_esl_host, s.fs_esl_port, s.fs_esl_password, command)
+
+
 @app.websocket("/ws/listen")
 async def websocket_listen(websocket: WebSocket):
     await websocket.accept()
@@ -384,7 +386,7 @@ async def websocket_listen(websocket: WebSocket):
     linked_id = str(claims["lid"])
     uid = int(claims["uid"])
 
-    ami = get_ami_listener()
+    ami = get_monitor()
     legs = ami.get_call_legs(linked_id)
     if not legs or legs[0] is None:
         await websocket.send_json({"type": "error", "reason": "call_ended"})
@@ -399,20 +401,16 @@ async def websocket_listen(websocket: WebSocket):
         return
 
     session_id = str(uuid_mod.uuid4())
+    # One stereo audio fork on the caller leg: caller left, callee right.
     left_uuid = str(uuid_mod.uuid4())
-    right_uuid = str(uuid_mod.uuid4()) if callee_leg else None
+    right_uuid = fs_listen.right_id(left_uuid) if callee_leg else None
     mgr.create(session_id, websocket, left_uuid, right_uuid, uid=uid, linked_id=linked_id)
 
     try:
-        await ami.originate_chanspy(
-            caller_leg.channel, left_uuid,
-            LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
+        await fs_listen.start_stream(
+            _fs_api, mgr, caller_uuid=caller_leg.unique_id, stream_id=left_uuid,
+            ws_base=settings.engine_ws_base, secret=settings.listen_stream_secret,
         )
-        if callee_leg:
-            await ami.originate_chanspy(
-                callee_leg.channel, right_uuid,
-                LISTEN_AUDIOSOCKET_HOST, LISTEN_AUDIOSOCKET_PORT,
-            )
         await websocket.send_json({"type": "listening", "stereo": callee_leg is not None})
 
         while True:
@@ -459,8 +457,8 @@ async def health_check():
         services["mysql"] = "error"
 
     # Check AMI
-    ami = get_ami_listener()
-    services["asterisk_ami"] = "ok" if ami.is_connected else "disconnected"
+    ami = get_monitor()
+    services["freeswitch_esl"] = "ok" if ami.is_connected else "disconnected"
 
     overall = "ok" if all(v == "ok" for v in services.values()) else "degraded"
     return HealthResponse(status=overall, services=services)
@@ -469,6 +467,33 @@ async def health_check():
 # ─────────────────────────────────────────────────────
 # Prometheus metrics
 # ─────────────────────────────────────────────────────
+
+
+@app.post("/freeswitch/xml")
+async def freeswitch_xml(request: Request):
+    """mod_xml_curl: SIP directory and ACLs, read live from sip_accounts/trunks.
+
+    FreeSWITCH authenticates with HTTP Basic (freeswitch:FS_XML_SECRET). The
+    body is application/x-www-form-urlencoded; parsed here with the standard
+    library so no multipart dependency is needed.
+    """
+    from urllib.parse import parse_qsl
+
+    from fastapi.responses import Response
+    from call_control.fs_xml import handle_xml_request
+    from shared.database import get_sync_session_factory
+
+    form = dict(parse_qsl((await request.body()).decode("utf-8", "replace")))
+    settings = get_settings()
+    session = get_sync_session_factory()()
+    try:
+        status, body = handle_xml_request(
+            form, request.headers.get("authorization", ""), session,
+            settings.fs_xml_secret, settings.fs_domain,
+        )
+    finally:
+        session.close()
+    return Response(content=body, status_code=status, media_type="text/xml")
 
 
 @app.get("/metrics")

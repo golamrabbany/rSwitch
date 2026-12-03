@@ -20,7 +20,7 @@ import redis as redis_lib
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
 from call_control.rtp_qos import read_rtp_qos
 
 logger = logging.getLogger(__name__)
@@ -44,13 +44,13 @@ DIALSTATUS_MAP = {
 class CallEndHandler:
     """Handles call completion and CDR update via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
             logger.error(f"CallEnd handler error: {e}", exc_info=True)
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         # 1. Get CDR UUID
         cdr_uuid = await agi.get_variable("CDR_UUID")
         if not cdr_uuid:
@@ -64,6 +64,10 @@ class CallEndHandler:
         dial_status = await agi.get_variable("DIALSTATUS") or "CANCEL"
         answered_str = await agi.get_variable("ANSWEREDTIME") or ""
         dialed_str = await agi.get_variable("DIALEDTIME") or ""
+        # Exact talk time (FreeSWITCH billmsec) for trunk cost, which rounds up
+        # like the carrier; billsec below stays rounded down for the customer.
+        answered_msec = await agi.get_variable("ANSWEREDMSEC") or ""
+        billmsec = int(answered_msec) if answered_msec.isdecimal() else None
         # Legacy fallbacks (older calls / different dialplan paths).
         duration_str = answered_str or await agi.get_variable("CALL_DURATION") or "0"
         billsec_str = answered_str or await agi.get_variable("CALL_BILLSEC") or "0"
@@ -150,13 +154,16 @@ class CallEndHandler:
         # costing a second AGI round-trip.
         cust = await read_rtp_qos(agi, "CUST")
 
-        # 5. Update CDR
-        session.execute(
+        # 5. Update CDR -- once. The flow, the leg listener and the hash sweep can
+        # each try to finalise the same CDR; only the first UPDATE may win, or the
+        # status reset below would let charge_call bill the call a second time.
+        result = session.execute(
             text("""
                 UPDATE call_records SET
                     call_end = NOW(),
                     duration = :duration,
                     billsec = :billsec,
+                    billmsec = :billmsec,
                     disposition = :disposition,
                     hangup_cause = :hangup_cause,
                     status = :status,
@@ -167,12 +174,13 @@ class CallEndHandler:
                     rtp_cust_rx_jitter = :cust_rx_jitter,
                     rtp_cust_rtt = :cust_rtt,
                     rtp_cust_rx_mes = :cust_rx_mes
-                WHERE uuid = :uuid
+                WHERE uuid = :uuid AND call_end IS NULL
             """),
             {
                 "uuid": cdr_uuid,
                 "duration": duration,
                 "billsec": billsec,
+                "billmsec": billmsec,
                 "disposition": disposition,
                 "hangup_cause": hangup_cause,
                 "status": status,
@@ -186,6 +194,9 @@ class CallEndHandler:
             },
         )
         session.commit()
+        if getattr(result, "rowcount", 1) == 0:
+            logger.info(f"CDR {cdr_uuid}: already finalised; not finalising or billing again")
+            return
 
         logger.info(
             f"CDR {cdr_uuid}: {disposition} duration={duration}s "

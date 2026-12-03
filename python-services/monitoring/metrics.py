@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 AGI_REQUESTS_TOTAL = Counter(
     "rswitch_agi_requests_total",
-    "AGI requests received from Asterisk by script and outcome",
+    "Per-call control requests (FreeSWITCH event socket; name kept from AGI) by script and outcome",
     ["script", "outcome"],  # outcome: success | error | unknown_script
 )
 
@@ -60,12 +60,12 @@ ACTIVE_CALLS = Gauge(
 
 ACTIVE_CHANNELS = Gauge(
     "rswitch_active_channels",
-    "Active Asterisk channels — undeduplicated (~2 per call: caller leg + dialed leg)",
+    "Active FreeSWITCH channels — undeduplicated (~2 per call: caller leg + dialed leg)",
 )
 
 REGISTERED_CONTACTS = Gauge(
     "rswitch_sip_registered_contacts",
-    "Number of SIP endpoints currently registered (ps_contacts)",
+    "Number of SIP accounts currently registered (FreeSWITCH internal profile)",
 )
 
 WS_CLIENTS = Gauge(
@@ -75,7 +75,7 @@ WS_CLIENTS = Gauge(
 
 AMI_CONNECTED = Gauge(
     "rswitch_ami_connected",
-    "1 if rswitch-api is connected to the Asterisk AMI socket, 0 otherwise",
+    "1 if rswitch-api is connected to the FreeSWITCH event socket (name kept from AMI), 0 otherwise",
 )
 
 TRUNK_AVAILABLE = Gauge(
@@ -98,8 +98,8 @@ def refresh_from_ami_listener() -> None:
     being unavailable (e.g. during early startup) without raising.
     """
     try:
-        from monitoring.ami_listener import get_ami_listener
-        ami = get_ami_listener()
+        from monitoring.fs_monitor import get_monitor
+        ami = get_monitor()
     except Exception as e:
         logger.debug(f"metrics: AMI listener not available: {e}")
         return
@@ -107,7 +107,7 @@ def refresh_from_ami_listener() -> None:
     # Active calls — deduped by linked_id (matches the stats in get_stats)
     counts = {(f, s): 0 for f in _KNOWN_FLOWS for s in _KNOWN_STATES}
     try:
-        for call in ami._dedupe_legs():
+        for call in list(ami._rows.values()):
             flow = call.call_flow if call.call_flow in _KNOWN_FLOWS else "unknown"
             state = call.state if call.state in _KNOWN_STATES else "ringing"
             counts[(flow, state)] = counts.get((flow, state), 0) + 1

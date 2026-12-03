@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- rSwitch FreeSWITCH root config. SIP accounts are NOT here: mod_xml_curl asks
+     the rSwitch engine (POST /freeswitch/xml) for the directory and ACLs. -->
+<document type="freeswitch/xml">
+  <X-PRE-PROCESS cmd="include" data="vars.xml"/>
+
+  <section name="configuration" description="Various Configuration">
+    <X-PRE-PROCESS cmd="include" data="autoload_configs/*.xml"/>
+  </section>
+
+  <section name="dialplan" description="Regex/XML Dialplan">
+    <X-PRE-PROCESS cmd="include" data="dialplan/*.xml"/>
+  </section>
+
+  <!-- Fallback when the engine is unreachable: the domain exists, it has no users. -->
+  <section name="directory" description="User Directory">
+    <domain name="$${domain}"/>
+  </section>
+</document>

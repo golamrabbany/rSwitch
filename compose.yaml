@@ -11,15 +11,19 @@ services:
         ports:
             - '${APP_PORT:-80}:80'
             - '${VITE_PORT:-5173}:${VITE_PORT:-5173}'
-            - '${AGI_PORT:-4573}:4573'
         environment:
             WWWUSER: '${WWWUSER}'
             LARAVEL_SAIL: 1
             XDEBUG_MODE: '${SAIL_XDEBUG_MODE:-off}'
             XDEBUG_CONFIG: '${SAIL_XDEBUG_CONFIG:-client_host=host.docker.internal}'
             IGNITION_LOCAL_SITES_PATH: '${PWD}'
+            FREESWITCH_ESL_HOST: freeswitch
+            FREESWITCH_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            FREESWITCH_DOMAIN: '${FREESWITCH_DOMAIN:-rswitch.local}'
         volumes:
             - '.:/var/www/html'
+            - 'rswitch-recordings:/var/spool/rswitch/recording'
+            - 'rswitch-voice:/var/spool/rswitch/voicebroadcast'
         networks:
             - sail
         depends_on:
@@ -109,10 +113,17 @@ services:
             DATABASE_URL: 'mysql+pymysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             ASYNC_DATABASE_URL: 'mysql+aiomysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             REDIS_URL: 'redis://redis:6379/0'
-            ASTERISK_AMI_HOST: asterisk
-            ASTERISK_AMI_PORT: 5038
-            ASTERISK_AMI_USER: laravel
-            ASTERISK_AMI_SECRET: rSwitch_AMI_s3cret_2024
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            FS_DOMAIN: '${FREESWITCH_DOMAIN:-rswitch.local}'
+            FS_XML_SECRET: '${FREESWITCH_XML_SECRET:-change-me}'
+            ENGINE_ESL_HOST: 0.0.0.0
+            ENGINE_ESL_PORT: 8084
+            RECORDING_PATH: /var/spool/rswitch/recording
+            LISTEN_STREAM_SECRET: '${LISTEN_STREAM_SECRET:-change-me-listen}'
+            LISTEN_TOKEN_SECRET: '${LISTEN_TOKEN_SECRET:-change-me-token}'
+            ENGINE_WS_BASE: 'ws://python-api:8000'
             LOG_LEVEL: info
         volumes:
             - './python-services:/app'
@@ -123,21 +134,28 @@ services:
                 condition: service_healthy
             redis:
                 condition: service_healthy
-            asterisk:
+            freeswitch:
                 condition: service_started
     python-worker:
         build:
             context: ./python-services
             dockerfile: docker/Dockerfile
         image: 'rswitch/python-api:1.0'
-        command: 'celery -A celery_app worker -l info -Q billing,monitoring -c 4'
+        # Same queues as RG's rswitch-celery program.
+        command: 'celery -A celery_app worker -l info -Q billing,monitoring,broadcast -c 4'
         environment:
             PYTHONPATH: /app
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            ENGINE_ESL_ADDR: 'python-api:8084'
             DATABASE_URL: 'mysql+pymysql://${DB_USERNAME}:${DB_PASSWORD}@mysql:3306/${DB_DATABASE}'
             REDIS_URL: 'redis://redis:6379/0'
+            REDIS_HOST: redis
             LOG_LEVEL: info
         volumes:
             - './python-services:/app'
+            - 'rswitch-voice:/var/spool/rswitch/voicebroadcast'
         networks:
             - sail
         depends_on:
@@ -153,6 +171,9 @@ services:
         command: 'celery -A celery_app beat -l info'
         environment:
             PYTHONPATH: /app
+            FS_ESL_HOST: freeswitch
+            FS_ESL_PORT: 8021
+            FS_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
             REDIS_URL: 'redis://redis:6379/0'
             LOG_LEVEL: info
         volumes:
@@ -162,42 +183,48 @@ services:
         depends_on:
             redis:
                 condition: service_healthy
-    asterisk:
+    freeswitch:
         build:
-            context: ./docker/asterisk
+            context: ./docker/freeswitch
             dockerfile: Dockerfile
-        image: 'rswitch/asterisk:21'
+        image: 'rswitch/freeswitch:1.10.12'
         ports:
             - '${SIP_PORT:-5060}:5060/udp'
             - '${SIP_PORT:-5060}:5060/tcp'
-            - '${SIP_TLS_PORT:-5061}:5061/tcp'
+            - '${SIP_TRUNK_PORT:-5080}:5080/udp'
         environment:
-            ODBC_HOST: mysql
-            ODBC_PORT: 3306
-            ODBC_DATABASE: '${DB_DATABASE}'
-            ODBC_USERNAME: '${DB_USERNAME}'
-            ODBC_PASSWORD: '${DB_PASSWORD}'
+            FREESWITCH_DOMAIN: '${FREESWITCH_DOMAIN:-rswitch.local}'
+            FREESWITCH_ESL_PASSWORD: '${FREESWITCH_ESL_PASSWORD:-ClueCon}'
+            FREESWITCH_XML_SECRET: '${FREESWITCH_XML_SECRET:-change-me}'
+            FREESWITCH_XML_URL: 'http://python-api:8000/freeswitch/xml'
+            ENGINE_ESL_ADDR: 'python-api:8084'
+            FS_INTERNAL_PORT: 5060
+            FS_EXTERNAL_PORT: 5080
         volumes:
-            - './docker/asterisk/conf/asterisk.conf:/etc/asterisk/asterisk.conf'
-            - './docker/asterisk/conf/modules.conf:/etc/asterisk/modules.conf'
-            - './docker/asterisk/conf/pjsip.conf:/etc/asterisk/pjsip.conf'
-            - './docker/asterisk/conf/pjsip_trunks.conf:/etc/asterisk/pjsip_trunks.conf'
-            - './docker/asterisk/conf/extensions.conf:/etc/asterisk/extensions.conf'
-            - './docker/asterisk/conf/extconfig.conf:/etc/asterisk/extconfig.conf'
-            - './docker/asterisk/conf/res_odbc.conf:/etc/asterisk/res_odbc.conf'
-            - './docker/asterisk/conf/logger.conf:/etc/asterisk/logger.conf'
-            - './docker/asterisk/conf/manager.conf:/etc/asterisk/manager.conf'
-            - './docker/asterisk/conf/sorcery.conf:/etc/asterisk/sorcery.conf'
-            - './docker/asterisk/conf/rtp.conf:/etc/asterisk/rtp.conf'
+            - './docker/freeswitch/conf:/etc/freeswitch'
+            # Laravel's TrunkProvisioningService writes one gateway file per trunk here.
+            - './storage/freeswitch/gateways:/etc/freeswitch/sip_profiles/external'
+            - 'rswitch-recordings:/var/spool/rswitch/recording'
+            - 'rswitch-voice:/var/spool/rswitch/voicebroadcast'
         networks:
             - sail
-        depends_on:
-            mysql:
-                condition: service_healthy
+    sipp-carrier:
+        build:
+            context: ./docker/sipp
+        image: 'rswitch/sipp:test'
+        profiles:
+            - test
+        command: ['-sf', '/scenarios/uas_answer.xml', '-p', '5060', '-m', '1']
+        networks:
+            - sail
 networks:
     sail:
         driver: bridge
 volumes:
+    rswitch-recordings:
+        driver: local
+    rswitch-voice:
+        driver: local
     sail-mysql:
         driver: local
     sail-redis:

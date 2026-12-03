@@ -1,6 +1,10 @@
-"""Per-leg RTP quality values, read from AGI variables set in the dialplan.
+"""Per-leg RTP quality values: one `RTP_{prefix}_ALL` summary per leg.
 
-CHANNEL(rtpqos,audio,<field>) is empty inside a hangup handler on this Asterisk
+On FreeSWITCH the summary is built from the leg's hangup-event RTP stats
+(summary_from_freeswitch, via fs_vars); the format below is the one the Asterisk
+dialplan produced, kept so the parser and the CDR columns did not change.
+
+History: CHANNEL(rtpqos,audio,<field>) was empty inside a hangup handler on Asterisk
 -- the RTP instance is already torn down by the time hangup handlers run
 (confirmed on live production calls: all=[] lc=[] rc=[]). CHANNEL(rtcp,all,audio)
 does work there, so the dialplan captures ONE variable per leg
@@ -10,7 +14,22 @@ does work there, so the dialplan captures ONE variable per leg
     txjitter=0.000125;txcount=1514;rlp=0;rtt=0.129104;rxmes=83.194000;
     txmes=82.967221
 
-and we parse it here. The individual rtcp stats (CHANNEL(rtcp,rxcount,audio)
+and we parse it here.
+
+FreeSWITCH has no such summary; each leg's CHANNEL_HANGUP_COMPLETE carries
+separate rtp_audio_* variables. summary_from_freeswitch() renders those into
+the same key=value format, so read_rtp_qos() and both QoS handlers work
+unchanged. Mapping, confirmed against real events (tests/fixtures/fs_hangup_*.txt):
+
+    rxcount  <- rtp_audio_in_media_packet_count
+    txcount  <- rtp_audio_out_media_packet_count
+    lp       <- rtp_audio_in_skip_packet_count   (packets lost inbound)
+    rxmes    <- rtp_audio_in_quality_percentage  (0-100; FreeSWITCH's formula, not
+                Asterisk's MES -- same scale, re-check report thresholds)
+
+Deliberately NOT mapped (left absent, so NULL): rxjitter, because FreeSWITCH's
+rtp_audio_in_jitter_*_variance is a variance, not RFC 3550 inter-arrival
+jitter; rlp and rtt, which FreeSWITCH reports only from RTCP. The individual rtcp stats (CHANNEL(rtcp,rxcount,audio)
 etc.) work too, but `lp`/`rlp` (loss) are only exposed inside the `all` summary,
 so one variable plus parsing is required rather than one CHANNEL() read per
 field.
@@ -139,3 +158,23 @@ async def read_rtp_qos(agi, prefix: str) -> dict:
             parse_count(field_raw) if suffix in _COUNT_SUFFIXES else parse_seconds(field_raw)
         )
     return result
+
+
+# FreeSWITCH channel variable -> key in the CHANNEL(rtcp,all,audio) summary format.
+_FS_SUMMARY_MAP = (
+    ("rxcount", "variable_rtp_audio_in_media_packet_count"),
+    ("txcount", "variable_rtp_audio_out_media_packet_count"),
+    ("lp", "variable_rtp_audio_in_skip_packet_count"),
+    ("rxmes", "variable_rtp_audio_in_quality_percentage"),
+)
+
+
+def summary_from_freeswitch(channel_vars: dict) -> str:
+    """Render a FreeSWITCH leg's rtp_audio_* variables as a CHANNEL(rtcp,all,audio)
+    style summary. Keys whose variable is absent or empty are omitted (-> NULL)."""
+    parts = []
+    for key, var in _FS_SUMMARY_MAP:
+        value = (channel_vars.get(var) or "").strip()
+        if value and ";" not in value and "=" not in value:
+            parts.append(f"{key}={value}")
+    return ";".join(parts)

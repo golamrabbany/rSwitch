@@ -105,6 +105,13 @@
                             </div>
 
                             <div class="form-group">
+                                <label for="from_domain" class="form-label">From Domain</label>
+                                <input type="text" id="from_domain" name="from_domain" value="{{ old('from_domain') }}" class="form-input" placeholder="Optional, e.g. 10.246.31.4">
+                                <p class="form-hint">Domain sent in the From header; leave empty to use this server's address</p>
+                                <x-input-error :messages="$errors->get('from_domain')" class="mt-2" />
+                            </div>
+
+                            <div class="form-group">
                                 <label for="transport" class="form-label">Transport</label>
                                 <select id="transport" name="transport" required class="form-input">
                                     <option value="udp" {{ old('transport') === 'udp' ? 'selected' : '' }}>UDP</option>
@@ -418,7 +425,7 @@
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                                 </svg>
-                                <span>PJSIP endpoint configured</span>
+                                <span>Switch gateway configured</span>
                             </div>
                             <div class="flex items-center gap-2 text-gray-600">
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">

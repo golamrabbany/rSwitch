@@ -11,7 +11,7 @@ printf '  RAM:    %s/%s (%s%% used)\n' $(free -h | awk '/Mem/{print $3, $2}') $(
 printf '  Disk:   %s/%s (%s used)\n' $(df -h / | tail -1 | awk '{print $3, $2, $5}')
 echo ''
 echo '── Services ──'
-for svc in nginx php8.3-fpm mysql redis-server asterisk fail2ban; do
+for svc in nginx php8.3-fpm mysql redis-server freeswitch fail2ban; do
     STATUS=$(systemctl is-active $svc 2>/dev/null)
     if [ "$STATUS" = "active" ]; then
         printf '  %-16s OK\n' $svc
@@ -25,8 +25,8 @@ supervisorctl status 2>/dev/null | while read line; do
     echo "  $line"
 done
 echo ''
-echo '── Asterisk ──'
-asterisk -rx 'core show channels count' 2>/dev/null | head -3 | while read line; do
+echo '── FreeSWITCH ──'
+{ fs_cli -x 'show calls count' 2>/dev/null; fs_cli -x 'sofia status' 2>/dev/null | grep -c RUNNING | sed 's/$/ Sofia profiles RUNNING/'; } | while read line; do
     echo "  $line"
 done
 echo ''

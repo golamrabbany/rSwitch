@@ -12,7 +12,7 @@ class Trunk extends Model
     use HasFactory;
 
     protected $fillable = [
-        'name', 'provider', 'direction', 'host', 'port', 'username', 'password',
+        'name', 'provider', 'direction', 'host', 'port', 'from_domain', 'username', 'password',
         'register', 'register_string', 'transport', 'codec_allow', 'max_channels', 'rate_group_id',
         'outgoing_priority',
         'dial_pattern_match', 'dial_pattern_replace', 'dial_prefix', 'dial_strip_digits', 'tech_prefix',

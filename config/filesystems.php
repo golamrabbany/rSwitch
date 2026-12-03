@@ -49,7 +49,7 @@ return [
 
         'recordings' => [
             'driver' => 'local',
-            'root' => env('RECORDING_PATH', '/var/spool/asterisk/recording'),
+            'root' => env('RECORDING_PATH', '/var/spool/rswitch/recording'),
         ],
 
         's3' => [

@@ -1,0 +1,22 @@
+<include>
+  <!-- Every deployment-specific value comes from the environment, so this file is
+       identical in Docker and on a bare-metal install. Defaults are applied by
+       docker-entrypoint.sh (Docker) or the systemd unit (bare metal). -->
+  <X-PRE-PROCESS cmd="exec-set" data="domain=printenv FREESWITCH_DOMAIN"/>
+  <X-PRE-PROCESS cmd="exec-set" data="esl_password=printenv FREESWITCH_ESL_PASSWORD"/>
+  <X-PRE-PROCESS cmd="exec-set" data="xml_secret=printenv FREESWITCH_XML_SECRET"/>
+  <X-PRE-PROCESS cmd="exec-set" data="xml_curl_url=printenv FREESWITCH_XML_URL"/>
+  <!-- Where the engine's per-call ESL listener is (FreeSWITCH connects out to it). -->
+  <X-PRE-PROCESS cmd="exec-set" data="engine_esl_addr=printenv ENGINE_ESL_ADDR"/>
+
+  <!-- Phones and carriers can sit on different interfaces (RG: 123.136.31.91 vs
+       10.246.31.4), and each side must be sent media on its own IP, hence two profiles. -->
+  <X-PRE-PROCESS cmd="exec-set" data="internal_sip_ip=printenv FS_INTERNAL_IP"/>
+  <X-PRE-PROCESS cmd="exec-set" data="internal_sip_port=printenv FS_INTERNAL_PORT"/>
+  <X-PRE-PROCESS cmd="exec-set" data="external_sip_ip=printenv FS_EXTERNAL_IP"/>
+  <X-PRE-PROCESS cmd="exec-set" data="external_sip_port=printenv FS_EXTERNAL_PORT"/>
+
+  <X-PRE-PROCESS cmd="set" data="sound_prefix=/usr/share/freeswitch/sounds/rswitch"/>
+  <X-PRE-PROCESS cmd="set" data="recordings_dir=/var/spool/rswitch/recording"/>
+  <X-PRE-PROCESS cmd="set" data="default_language=en"/>
+</include>

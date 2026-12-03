@@ -61,3 +61,54 @@ def test_unanswered_calls_never_accrue_trunk_cost():
     """
     assert trunk_billable_seconds(billsec=0, duration=0) == 0
     assert trunk_billable_seconds(billsec=0, duration=45) == 0
+
+
+# --- 3. FreeSWITCH reports talk time in milliseconds ---------------------------
+# The +1 existed only because Asterisk's billsec was already truncated and the
+# fraction lost. FreeSWITCH gives billmsec: round it UP exactly as the carrier
+# does, instead of the +1 that over-accrued 0.168% (whole-second calls).
+
+from types import SimpleNamespace
+
+from billing.cost_basis import trunk_billable_seconds_for
+
+
+def test_fractional_talk_rounds_up_like_the_carrier():
+    assert trunk_billable_seconds(billsec=61, duration=70, billmsec=61001) == 62
+    assert trunk_billable_seconds(billsec=61, duration=70, billmsec=61999) == 62
+
+
+def test_whole_second_talk_is_not_padded():
+    # The case the +1 over-charged: exactly 61.000 s is 61, not 62.
+    assert trunk_billable_seconds(billsec=61, duration=70, billmsec=61000) == 61
+
+
+def test_glare_answer_bills_one_second():
+    # Answered with sub-second (or zero-reported) talk: the carrier bills 1 s.
+    assert trunk_billable_seconds(billsec=1, duration=9, billmsec=400) == 1
+    assert trunk_billable_seconds(billsec=1, duration=9, billmsec=0) == 1
+
+
+def test_unanswered_stays_zero_with_billmsec():
+    assert trunk_billable_seconds(billsec=0, duration=30, billmsec=0) == 0
+
+
+def test_without_billmsec_the_asterisk_rule_still_applies():
+    # Asterisk-era CDRs (billmsec NULL) keep the measured +1.
+    assert trunk_billable_seconds(billsec=61, duration=70, billmsec=None) == 62
+
+
+def test_cdr_helper_uses_the_cdr_billmsec():
+    cdr = SimpleNamespace(billsec=61, duration=70, billmsec=61000)
+    assert trunk_billable_seconds_for(cdr) == 61
+    legacy = SimpleNamespace(billsec=61, duration=70)          # no attribute at all
+    assert trunk_billable_seconds_for(legacy) == 62
+
+
+def test_rating_prices_trunk_cost_through_the_cdr_helper():
+    # Both trunk-cost call sites must go through the helper, or billmsec is ignored.
+    import inspect
+    from billing import rating
+    src = inspect.getsource(rating)
+    assert "trunk_billable_seconds(cdr.billsec, cdr.duration)" not in src
+    assert src.count("trunk_billable_seconds_for(cdr)") == 2

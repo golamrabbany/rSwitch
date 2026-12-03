@@ -62,6 +62,12 @@ server {
     }
 
     # WebSocket proxy to Python API (live call monitoring)
+    # FreeSWITCH streams listened-to call audio straight to the engine; this
+    # endpoint is never for browsers, so it is not exposed through nginx.
+    location /ws/fs-audio/ {
+        return 403;
+    }
+
     location /ws/ {
         proxy_pass http://127.0.0.1:8001;
         proxy_http_version 1.1;

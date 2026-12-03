@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\Did;
+use App\Services\FreeSwitch\EslClient;
 use App\Models\SipAccount;
 use App\Models\Transaction;
 use App\Models\User;
@@ -36,7 +37,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(EslClient::class, fn () => new EslClient(
+            (string) config('freeswitch.esl_host'),
+            (int) config('freeswitch.esl_port'),
+            (string) config('freeswitch.esl_password'),
+        ));
     }
 
     /**

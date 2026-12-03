@@ -8,7 +8,7 @@ SIP-to-SIP forwarding doesn't need a separate CDR.
 Channel variables expected:
   FORWARD_FROM     — original SIP account username
   FORWARD_DEST     — forward destination number
-  FORWARD_DIAL_STRING — PJSIP dial string (already built by inbound handler)
+  FORWARD_DIAL_STRING — dial string (already built by inbound handler)
   FORWARD_SIP_ID   — SIP account ID of the forwarder
   FORWARD_USER_ID  — user ID who owns the SIP account
   FORWARD_RESELLER_ID — reseller ID
@@ -20,7 +20,8 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
+from call_control.dialstring import trunk_id as dialstring_trunk_id
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 class ForwardCallHandler:
     """Creates a CDR for forwarded calls to external numbers."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
@@ -36,7 +37,7 @@ class ForwardCallHandler:
             # Don't block the forward — just skip CDR creation
             await agi.set_variable("FORWARD_CDR_UUID", "")
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         forward_from = await agi.get_variable("FORWARD_FROM") or ""
         forward_dest = await agi.get_variable("FORWARD_DEST") or ""
         dial_string = await agi.get_variable("FORWARD_DIAL_STRING") or ""
@@ -50,7 +51,7 @@ class ForwardCallHandler:
             return
 
         # Check if forwarding to SIP (internal) or trunk (external)
-        is_trunk_forward = "@trunk-" in dial_string
+        is_trunk_forward = dialstring_trunk_id(dial_string) is not None
 
         if not is_trunk_forward:
             # SIP-to-SIP forward — no billing CDR needed
@@ -83,12 +84,8 @@ class ForwardCallHandler:
                     await agi.set_variable("FORWARD_DIAL_STRING", "")  # Clear to prevent dial
                     return
 
-        # Extract trunk ID from dial string: PJSIP/number@trunk-both-{id}
-        trunk_id = None
-        import re
-        trunk_match = re.search(r"trunk-(?:outgoing|both|incoming)-(\d+)", dial_string)
-        if trunk_match:
-            trunk_id = int(trunk_match.group(1))
+        # Trunk the forwarded leg goes out through (None when forwarding to a SIP account).
+        trunk_id = dialstring_trunk_id(dial_string)
 
         # Create CDR for the forwarded outbound leg
         cdr_uuid = str(uuid.uuid4())

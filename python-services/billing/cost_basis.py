@@ -19,6 +19,7 @@ ring-heavy traffic).
 """
 
 import math
+from decimal import Decimal
 
 
 def billable_seconds(billsec: int, min_duration: int = 0, billing_increment: int = 1) -> int:
@@ -42,7 +43,7 @@ def billable_seconds(billsec: int, min_duration: int = 0, billing_increment: int
     return math.ceil(effective / increment) * increment
 
 
-def trunk_billable_seconds(billsec: int, duration: int) -> int:
+def trunk_billable_seconds(billsec: int, duration: int, billmsec=None) -> int:
     """Return the seconds the carrier bills the trunk cost on.
 
     ``duration`` is accepted (not used) so call sites read
@@ -79,4 +80,52 @@ def trunk_billable_seconds(billsec: int, duration: int) -> int:
     talk = int(billsec)
     if talk <= 0:
         return 0
+    if billmsec is not None:
+        # FreeSWITCH: the exact talk time is known. Round it UP to whole
+        # seconds, as the carrier does; an answered call is at least 1 s (the
+        # glare case: answered with sub-second or no reported talk).
+        return max(1, math.ceil(int(billmsec) / 1000))
+    # Asterisk-era CDR: the fraction was truncated away; +1 is the measured fix.
     return talk + 1
+
+
+def trunk_billable_seconds_for(cdr) -> int:
+    """``trunk_billable_seconds`` for a CDR row, using its ``billmsec`` when the
+    switch recorded one (FreeSWITCH) and the +1 rule when not (Asterisk)."""
+    return trunk_billable_seconds(cdr.billsec, cdr.duration, getattr(cdr, "billmsec", None))
+
+
+MAX_CALL_SECONDS = 14400  # 4 h: the longest call the switch allows
+
+
+def affordable_seconds(available, rate_per_minute, min_duration: int = 0,
+                       billing_increment: int = 1, connection_fee=0) -> int:
+    """Longest talk time (seconds) whose charge ``available`` fully covers.
+
+    The charge is the one ``RatingService.calculate_cost`` will make:
+    ``billable_seconds(t, min_duration, billing_increment) / 60 * rate +
+    connection_fee``. Returns 0 when not even the first billable block is
+    affordable: the call must be refused, not given free time. (The handler used
+    to allow max(60, balance / rate) seconds, so a zero balance talked for a
+    minute for nothing.) Capped at ``MAX_CALL_SECONDS``.
+
+    Arguments are Decimals (or anything ``Decimal(str(x))`` accepts): money is
+    never divided as float.
+    """
+    available = Decimal(str(available or 0))
+    rate = Decimal(str(rate_per_minute or 0))
+    fee = Decimal(str(connection_fee or 0))
+    if rate <= 0:
+        raise ValueError("affordable_seconds needs a positive rate")
+    budget = available - fee
+    if budget <= 0:
+        return 0
+    increment = max(1, int(billing_increment or 1))
+    # Whole seconds the budget pays at the per-minute rate, exact in Decimal.
+    paid = int((budget * 60) // rate)
+    # The first block (max(min_duration, 1) rounded up to the increment) must fit.
+    if paid < billable_seconds(1, min_duration, increment):
+        return 0
+    # Any talk time up to a whole number of increments bills at most that much.
+    cap = (MAX_CALL_SECONDS // increment) * increment
+    return min((paid // increment) * increment, cap)

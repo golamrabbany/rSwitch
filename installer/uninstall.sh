@@ -39,17 +39,17 @@ confirm_uninstall() {
     log_warning "This will remove the rSwitch application."
     echo ""
     echo "Options:"
-    echo "  1) Remove application only (keep database and Asterisk)"
-    echo "  2) Remove application and database (keep Asterisk)"
-    echo "  3) Remove everything (application, database, Asterisk)"
+    echo "  1) Remove application only (keep database and FreeSWITCH)"
+    echo "  2) Remove application and database (keep FreeSWITCH)"
+    echo "  3) Remove everything (application, database, FreeSWITCH)"
     echo "  4) Cancel"
     echo ""
     read -p "Select option [1-4]: " option
 
     case $option in
-        1) REMOVE_DB=false; REMOVE_ASTERISK=false ;;
-        2) REMOVE_DB=true; REMOVE_ASTERISK=false ;;
-        3) REMOVE_DB=true; REMOVE_ASTERISK=true ;;
+        1) REMOVE_DB=false; REMOVE_FREESWITCH=false ;;
+        2) REMOVE_DB=true; REMOVE_FREESWITCH=false ;;
+        3) REMOVE_DB=true; REMOVE_FREESWITCH=true ;;
         *) echo "Cancelled."; exit 0 ;;
     esac
 
@@ -82,7 +82,7 @@ remove_application() {
     # Remove credentials file
     rm -f /root/rswitch-credentials.txt
 
-    # Remove sudoers grants (incl. any stale unrestricted leftover)
+    # Leftovers from the pre-FreeSWITCH (Asterisk) installer: its sudoers grants
     rm -f /etc/sudoers.d/asterisk-www-data /etc/sudoers.d/rswitch-asterisk
     rm -f /usr/local/sbin/rswitch-asterisk-status
 
@@ -109,28 +109,24 @@ remove_database() {
     fi
 }
 
-remove_asterisk() {
-    log_info "Removing Asterisk..."
+remove_freeswitch() {
+    log_info "Removing FreeSWITCH..."
 
-    # Stop Asterisk
-    systemctl stop asterisk 2>/dev/null || true
-    systemctl disable asterisk 2>/dev/null || true
+    systemctl stop freeswitch 2>/dev/null || true
+    systemctl disable freeswitch 2>/dev/null || true
+    rm -f /etc/systemd/system/freeswitch.service
+    systemctl daemon-reload 2>/dev/null || true
 
-    # Remove Asterisk configs
-    rm -f /etc/asterisk/pjsip_trunks.conf
-    rm -f /etc/asterisk/extconfig.conf
-    rm -f /etc/asterisk/res_odbc.conf
+    # Configuration (incl. trunk gateway files) and secrets
+    rm -rf /etc/freeswitch
+    rm -f /etc/default/rswitch-freeswitch /etc/fs_cli.conf
 
-    # Remove ODBC config
-    rm -f /etc/odbc.ini
-
-    # Remove fail2ban Asterisk jail
-    rm -f /etc/fail2ban/jail.d/asterisk.conf
-    rm -f /etc/fail2ban/filter.d/asterisk.conf
+    # fail2ban jail
+    rm -f /etc/fail2ban/jail.d/freeswitch.conf /etc/fail2ban/filter.d/freeswitch.conf
     systemctl restart fail2ban 2>/dev/null || true
 
-    log_success "Asterisk configuration removed"
-    log_warning "Asterisk binaries not removed. Run 'apt remove asterisk' if needed."
+    log_success "FreeSWITCH service and configuration removed"
+    log_warning "Kept: binaries in /usr/local/freeswitch, recordings and voice files in /var/spool/rswitch. Remove them by hand if no longer needed."
 }
 
 main() {
@@ -144,8 +140,8 @@ main() {
         remove_database
     fi
 
-    if [[ "$REMOVE_ASTERISK" == "true" ]]; then
-        remove_asterisk
+    if [[ "$REMOVE_FREESWITCH" == "true" ]]; then
+        remove_freeswitch
     fi
 
     echo ""

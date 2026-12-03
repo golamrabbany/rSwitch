@@ -3,176 +3,92 @@
 namespace App\Services;
 
 use App\Models\Trunk;
-use Illuminate\Support\Facades\DB;
+use App\Services\FreeSwitch\EslClient;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * Keeps FreeSWITCH's trunks in step with the trunks table.
+ *
+ * An outgoing (or both-way) trunk becomes a Sofia gateway: one XML file in the
+ * external profile's gateway directory, named like the old PJSIP endpoint
+ * (trunk-{direction}-{id}) so route selection and CDR trunk ids are unchanged.
+ * Incoming source IPs are not written anywhere: the engine serves them as the
+ * "trunks" ACL from this table, so every change ends with reloadacl.
+ */
 class TrunkProvisioningService
 {
+    // Asterisk codec names -> FreeSWITCH names (codecs this build has).
+    private const CODECS = ['ulaw' => 'PCMU', 'alaw' => 'PCMA', 'g729' => 'G729'];
+
+    public function __construct(private readonly EslClient $esl) {}
+
     /**
-     * Provision all active trunks to Asterisk realtime DB tables.
-     * Same approach as SipProvisioningService — no config files needed.
+     * Write every active trunk's gateway, remove gateways for trunks that are gone.
      */
     public function provisionAll(): void
     {
-        $trunks = Trunk::where('status', 'active')->get();
-        $activeIds = [];
-
-        foreach ($trunks as $trunk) {
-            $this->provision($trunk);
-            $activeIds[] = $this->trunkId($trunk);
+        $active = [];
+        foreach (Trunk::where('status', 'active')->get() as $trunk) {
+            if ($this->writeGateway($trunk)) {
+                $active[] = $this->trunkId($trunk);
+            }
         }
 
-        // Remove deprovisioned trunks (no longer active)
-        $this->cleanupInactiveTrunks($activeIds);
-
-        try {
-            $this->reloadPjsip();
-        } catch (\Exception $e) {
-            Log::warning('PJSIP reload failed after trunk provisioning', ['error' => $e->getMessage()]);
+        foreach (File::glob($this->dir().'/trunk-*.xml') as $file) {
+            $id = basename($file, '.xml');
+            if (! in_array($id, $active, true)) {
+                File::delete($file);
+                $this->api("sofia profile external killgw {$id}");
+                Log::info("Stale trunk gateway removed: {$id}");
+            }
         }
+
+        $this->api('sofia profile external rescan');
+        $this->api('reloadacl');
     }
 
     /**
-     * Provision a single trunk into Asterisk realtime tables.
+     * (Re)load one trunk in FreeSWITCH.
      */
     public function provision(Trunk $trunk): void
     {
         $id = $this->trunkId($trunk);
-        $isOutgoing = in_array($trunk->direction, ['outgoing', 'both']);
-        $hasAuth = !empty($trunk->username) && !empty($trunk->password);
-
-        DB::transaction(function () use ($trunk, $id, $isOutgoing, $hasAuth) {
-            // ps_endpoints
-            $endpoint = [
-                'transport' => 'transport-' . ($trunk->transport ?: 'udp'),
-                'context' => $trunk->incoming_context ?: 'from-trunk',
-                'disallow' => 'all',
-                'allow' => $trunk->codec_allow ?: 'ulaw,alaw,g729',
-                'direct_media' => 'no',
-                'rtp_symmetric' => 'yes',
-                'force_rport' => 'yes',
-                'rewrite_contact' => 'yes',
-            ];
-
-            if ($hasAuth && $isOutgoing) {
-                $endpoint['outbound_auth'] = "{$id}-auth";
-            }
-            if ($isOutgoing) {
-                $endpoint['aors'] = "{$id}-aor";
-            }
-
-            DB::table('ps_endpoints')->updateOrInsert(['id' => $id], $endpoint);
-
-            // ps_auths (only if credentials set)
-            if ($hasAuth) {
-                DB::table('ps_auths')->updateOrInsert(
-                    ['id' => "{$id}-auth"],
-                    [
-                        'auth_type' => 'userpass',
-                        'username' => $trunk->username,
-                        'password' => $trunk->password,
-                    ]
-                );
-            } else {
-                DB::table('ps_auths')->where('id', "{$id}-auth")->delete();
-            }
-
-            // ps_aors (only for outgoing/both)
-            if ($isOutgoing) {
-                $port = $trunk->port ?: 5060;
-                $contactUri = "sip:{$trunk->host}:{$port}";
-
-                DB::table('ps_aors')->updateOrInsert(
-                    ['id' => "{$id}-aor"],
-                    [
-                        'contact' => $contactUri,
-                        'qualify_frequency' => 0, // Don't qualify — trunk may not respond to OPTIONS
-                    ]
-                );
-
-                // Static contact in ps_contacts (required for Asterisk to dial the trunk)
-                DB::table('ps_contacts')->updateOrInsert(
-                    ['id' => "{$id}-aor;@static"],
-                    [
-                        'uri' => $contactUri,
-                        'expiration_time' => '9999999999',
-                        'qualify_frequency' => '0',
-                        'endpoint' => $id,
-                    ]
-                );
-            } else {
-                DB::table('ps_aors')->where('id', "{$id}-aor")->delete();
-                DB::table('ps_contacts')->where('id', 'like', "{$id}-aor%")->delete();
-            }
-
-            // ps_endpoint_id_ips (match incoming packets from trunk host)
-            DB::table('ps_endpoint_id_ips')->where('endpoint', $id)->delete();
-
-            $matchIps = [$trunk->host];
-            if (!empty($trunk->incoming_ip_acl)) {
-                $extraIps = array_filter(array_map('trim', explode(',', $trunk->incoming_ip_acl)));
-                $matchIps = array_unique(array_merge($matchIps, $extraIps));
-            }
-
-            foreach ($matchIps as $ip) {
-                DB::table('ps_endpoint_id_ips')->insert([
-                    'endpoint' => $id,
-                    'match' => $ip,
-                ]);
-            }
-        });
-
+        if ($this->writeGateway($trunk)) {
+            // killgw first so a changed gateway is re-read, not kept as-is by rescan.
+            $this->api("sofia profile external killgw {$id}");
+            $this->api('sofia profile external rescan');
+        }
+        $this->api('reloadacl');
         Log::info("Trunk provisioned: {$trunk->name} ({$id})");
     }
 
     /**
-     * Deprovision a trunk from Asterisk realtime tables.
+     * Remove a trunk from FreeSWITCH.
      */
     public function deprovision(Trunk $trunk): void
     {
         $id = $this->trunkId($trunk);
-
-        DB::transaction(function () use ($id) {
-            DB::table('ps_endpoint_id_ips')->where('endpoint', $id)->delete();
-            DB::table('ps_contacts')->where('id', 'like', "{$id}-aor%")->delete();
-            DB::table('ps_aors')->where('id', "{$id}-aor")->delete();
-            DB::table('ps_auths')->where('id', "{$id}-auth")->delete();
-            DB::table('ps_endpoints')->where('id', $id)->delete();
-        });
-
+        File::delete($this->path($id));
+        $this->api("sofia profile external killgw {$id}");
+        $this->api('reloadacl');
         Log::info("Trunk deprovisioned: {$id}");
-
-        try {
-            $this->reloadPjsip();
-        } catch (\Exception $e) {
-            Log::warning('PJSIP reload failed after trunk deprovision', ['error' => $e->getMessage()]);
-        }
     }
 
     /**
-     * Remove trunk entries from realtime tables that are no longer active.
+     * Whether FreeSWITCH has this trunk: active, and for outgoing trunks a gateway file.
      */
-    protected function cleanupInactiveTrunks(array $activeIds): void
+    public function isProvisioned(Trunk $trunk): bool
     {
-        $allTrunkEndpoints = DB::table('ps_endpoints')
-            ->where('id', 'like', 'trunk-%')
-            ->pluck('id')
-            ->toArray();
-
-        $stale = array_diff($allTrunkEndpoints, $activeIds);
-
-        foreach ($stale as $id) {
-            DB::table('ps_endpoint_id_ips')->where('endpoint', $id)->delete();
-            DB::table('ps_contacts')->where('id', 'like', "{$id}%")->delete();
-            DB::table('ps_aors')->where('id', "{$id}-aor")->delete();
-            DB::table('ps_auths')->where('id', "{$id}-auth")->delete();
-            DB::table('ps_endpoints')->where('id', $id)->delete();
-            Log::info("Stale trunk removed: {$id}");
+        if ($trunk->status !== 'active') {
+            return false;
         }
+
+        return ! $this->isOutgoing($trunk) || File::exists($this->path($this->trunkId($trunk)));
     }
 
     /**
-     * Generate the trunk endpoint ID.
+     * The gateway / old PJSIP endpoint name.
      */
     protected function trunkId(Trunk $trunk): string
     {
@@ -180,58 +96,92 @@ class TrunkProvisioningService
     }
 
     /**
-     * Reload PJSIP in Asterisk via AMI.
+     * Write the gateway file for an outgoing trunk. Returns false for incoming-only trunks.
      */
-    protected function reloadPjsip(): bool
+    private function writeGateway(Trunk $trunk): bool
     {
-        $host = config('services.ami.host', '127.0.0.1');
-        $port = (int) config('services.ami.port', 5038);
-        $username = config('services.ami.username', 'rswitch');
-        $secret = config('services.ami.secret', '');
+        if (! $this->isOutgoing($trunk)) {
+            File::delete($this->path($this->trunkId($trunk)));
 
-        $fp = @fsockopen($host, $port, $errno, $errstr, 5);
-
-        if (!$fp) {
-            throw new \RuntimeException("AMI connection failed: {$errstr} ({$errno})");
+            return false;
         }
 
-        stream_set_timeout($fp, 5);
-        fgets($fp, 1024); // banner
-
-        @fwrite($fp, "Action: Login\r\nUsername: {$username}\r\nSecret: {$secret}\r\n\r\n");
-        $loginResponse = $this->readAmiResponse($fp);
-
-        if (stripos($loginResponse, 'Success') === false) {
-            fclose($fp);
-            throw new \RuntimeException('AMI login failed');
+        $hasAuth = filled($trunk->username) && filled($trunk->password);
+        $params = [
+            'proxy' => "{$trunk->host}:".($trunk->port ?: 5060),
+            'register' => ($hasAuth && $trunk->register) ? 'true' : 'false',
+            'caller-id-in-from' => 'true',
+            // qualify_frequency was 0 under Asterisk: never ping (the carrier may ignore OPTIONS).
+            'ping' => '0',
+            'register-transport' => $trunk->transport ?: 'udp',
+            'codec-prefs' => $this->codecs($trunk->codec_allow),
+        ];
+        if ($hasAuth) {
+            $params['username'] = $trunk->username;
+            $params['password'] = $trunk->password;
+        }
+        if (filled($trunk->from_domain)) {
+            $params['from-domain'] = $trunk->from_domain;
         }
 
-        @fwrite($fp, "Action: Command\r\nCommand: pjsip reload\r\n\r\n");
-        $this->readAmiResponse($fp);
+        $lines = [];
+        foreach ($params as $name => $value) {
+            $lines[] = sprintf('    <param name="%s" value="%s"/>', $name, $this->attr((string) $value));
+        }
+        $xml = "<include>\n  <gateway name=\"{$this->trunkId($trunk)}\">\n"
+            .implode("\n", $lines)."\n  </gateway>\n</include>\n";
 
-        @fwrite($fp, "Action: Logoff\r\n\r\n");
-        @fclose($fp);
-
-        Log::info('PJSIP reloaded via AMI');
+        // Atomic: FreeSWITCH may rescan at any moment and must never read half a file.
+        File::ensureDirectoryExists($this->dir());
+        $target = $this->path($this->trunkId($trunk));
+        $tmp = $target.'.tmp';
+        File::put($tmp, $xml);
+        // Holds the trunk password: owner + group (FreeSWITCH) only.
+        chmod($tmp, 0640);
+        rename($tmp, $target);
 
         return true;
     }
 
-    /**
-     * Read AMI response.
-     */
-    protected function readAmiResponse($fp): string
+    private function isOutgoing(Trunk $trunk): bool
     {
-        $response = '';
-        $timeout = time() + 5;
+        return in_array($trunk->direction, ['outgoing', 'both'], true);
+    }
 
-        while (!feof($fp) && time() < $timeout) {
-            $line = fgets($fp, 1024);
-            if ($line === false) break;
-            $response .= $line;
-            if (trim($line) === '') break;
+    private function codecs(?string $allow): string
+    {
+        $names = [];
+        foreach (explode(',', (string) $allow) as $codec) {
+            $name = self::CODECS[strtolower(trim($codec))] ?? null;
+            if ($name && ! in_array($name, $names, true)) {
+                $names[] = $name;
+            }
         }
 
-        return $response;
+        return $names ? implode(',', $names) : 'PCMU';
+    }
+
+    private function attr(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    private function dir(): string
+    {
+        return rtrim((string) config('freeswitch.gateway_dir'), '/');
+    }
+
+    private function path(string $id): string
+    {
+        return "{$this->dir()}/{$id}.xml";
+    }
+
+    private function api(string $command): void
+    {
+        try {
+            $this->esl->api($command);
+        } catch (\Throwable $e) {
+            Log::warning("TrunkProvisioning: FreeSWITCH '{$command}' failed - {$e->getMessage()}");
+        }
     }
 }

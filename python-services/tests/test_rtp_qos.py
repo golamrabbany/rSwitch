@@ -243,3 +243,67 @@ async def test_mes_zero_is_kept_distinct_from_absent():
 
 def test_rx_mes_is_a_known_suffix():
     assert "rx_mes" in RTP_COLUMN_SUFFIXES
+
+
+# --- FreeSWITCH -------------------------------------------------------------
+# Fixtures are real CHANNEL_HANGUP_COMPLETE events from a 5 s PCMU call through
+# FreeSWITCH 1.10.12 (SIPp phone -> FreeSWITCH -> SIPp carrier), captured 2026-11-08.
+
+from pathlib import Path
+from urllib.parse import unquote
+
+from call_control.fs_vars import VarsConnection
+from call_control.rtp_qos import _parse_summary, summary_from_freeswitch
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _event(name):
+    out = {}
+    for line in (_FIXTURES / name).read_text().splitlines():
+        if ": " in line:
+            key, _, value = line.partition(": ")
+            out[key] = unquote(value)
+    return out
+
+
+def test_fs_summary_from_fixture_parses():
+    fields = _parse_summary(summary_from_freeswitch(_event("fs_hangup_a_leg.txt")))
+    assert 200 <= int(fields["rxcount"]) <= 300   # 5 s at 50 packets/s
+    assert 200 <= int(fields["txcount"]) <= 300
+    assert fields["lp"] == "1"
+    assert fields["rxmes"] == "100.00"
+
+
+async def test_fs_read_rtp_qos_end_to_end_for_both_legs():
+    for name, prefix in (("fs_hangup_a_leg.txt", "CUST"), ("fs_hangup_trunk_leg.txt", "TRUNK")):
+        qos = await read_rtp_qos(VarsConnection(_event(name)), prefix)
+        assert qos["rx_count"] > 0
+        assert qos["rx_mes"] == Decimal("100.00")
+
+
+async def test_fs_absent_stats_stay_null():
+    qos = await read_rtp_qos(VarsConnection({}), "CUST")
+    assert set(qos) == set(RTP_COLUMN_SUFFIXES)
+    assert all(v is None for v in qos.values())
+
+
+async def test_fs_zero_packets_is_zero_not_null():
+    qos = await read_rtp_qos(
+        VarsConnection({"variable_rtp_audio_in_media_packet_count": "0"}), "CUST")
+    assert qos["rx_count"] == 0
+
+
+async def test_fs_jitter_rtt_and_remote_loss_stay_null():
+    # FreeSWITCH's jitter_*_variance is not RFC 3550 inter-arrival jitter, and
+    # RTT / remote loss exist only via RTCP: none is stored rather than faked.
+    qos = await read_rtp_qos(VarsConnection(_event("fs_hangup_a_leg.txt")), "CUST")
+    assert qos["rx_jitter"] is None
+    assert qos["rtt"] is None
+    assert qos["tx_loss"] is None
+
+
+async def test_fs_nan_quality_is_none():
+    qos = await read_rtp_qos(
+        VarsConnection({"variable_rtp_audio_in_quality_percentage": "nan"}), "CUST")
+    assert qos["rx_mes"] is None

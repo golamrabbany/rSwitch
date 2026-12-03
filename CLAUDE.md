@@ -30,8 +30,11 @@ rSwitch is a multi-tenant VoIP billing and switching platform built with Laravel
 # Build frontend assets
 ./vendor/bin/sail npm run build
 
-# Check Asterisk status
-docker exec rswitch-asterisk-1 asterisk -rx "pjsip show endpoints"
+# Check FreeSWITCH status
+docker compose exec freeswitch fs_cli -x 'sofia status'
+
+# End-to-end call tests (SIPp against the Docker FreeSWITCH)
+docker/sipp/run-e2e.sh
 
 # Run billing commands
 ./vendor/bin/sail artisan billing:rate-calls
@@ -84,8 +87,8 @@ After login, `/dashboard` redirects to role-based dashboard via a match statemen
 |---------|----------|---------|
 | `BalanceService` | `app/Services/BalanceService.php` | Atomic credit/debit with row locking |
 | `RatingService` | `app/Services/RatingService.php` | CDR rating with longest-prefix match |
-| `SipProvisioningService` | `app/Services/SipProvisioningService.php` | Asterisk PJSIP realtime provisioning |
-| `TrunkProvisioningService` | `app/Services/TrunkProvisioningService.php` | Trunk config generation + AMI reload |
+| `SipProvisioningService` | `app/Services/SipProvisioningService.php` | SIP account provisioning to FreeSWITCH (directory served by the engine via mod_xml_curl) |
+| `TrunkProvisioningService` | `app/Services/TrunkProvisioningService.php` | Trunk gateway XML generation + FreeSWITCH reload over ESL |
 | `RouteSelectionService` | `app/Services/RouteSelectionService.php` | Outbound trunk selection algorithm |
 | `AuditService` | `app/Services/AuditService.php` | Action logging to audit_logs table |
 | `DashboardStatsService` | `app/Services/DashboardStatsService.php` | Dashboard statistics queries |
@@ -94,7 +97,7 @@ After login, `/dashboard` redirects to role-based dashboard via a match statemen
 
 **Core Tables:**
 - `users` - Multi-tenant with `parent_id`, `hierarchy_path`, `role` enum
-- `sip_accounts` - PJSIP endpoints with auth modes (password/IP/both)
+- `sip_accounts` - SIP endpoints with auth modes (password/IP/both)
 - `dids` - Inbound numbers with destination routing
 - `trunks` - SIP providers for inbound/outbound
 - `trunk_routes` - LCR routing rules with time-based filtering
@@ -102,8 +105,7 @@ After login, `/dashboard` redirects to role-based dashboard via a match statemen
 - `rate_groups` / `rates` - Billing rates with longest-prefix matching
 - `transactions` / `payments` / `invoices` - Financial records
 
-**Asterisk Realtime Tables:**
-- `ps_endpoints`, `ps_auths`, `ps_aors`, `ps_contacts`, `ps_endpoint_id_ips`
+**Switch:** FreeSWITCH reads SIP accounts and ACLs from the engine (`POST /freeswitch/xml`), not from tables. The legacy Asterisk `ps_*` realtime tables are no longer written.
 
 ### Middleware
 
@@ -188,7 +190,8 @@ Defined in `compose.yaml`:
 - `laravel.test` - Main Laravel application (Sail)
 - `mysql` - MySQL 8.4
 - `redis` - Cache and queues
-- `asterisk` - Asterisk 21.x with PJSIP/ODBC
+- `freeswitch` - FreeSWITCH 1.10.12 (built from source; config in `docker/freeswitch/conf`)
+- `python-api` / `python-worker` - Engine: call control (ESL), billing, monitoring; Celery workers
 - `phpmyadmin` - Database management (port 8080)
 - `worker` - Queue worker via Supervisor
 
@@ -207,11 +210,12 @@ Port conflicts: If XAMPP or local MySQL is running, set `FORWARD_DB_PORT=3307` a
 ## Production Installer
 
 The `installer/` directory contains bash scripts for bare-metal server deployment:
-- `install.sh` - Full installation (PHP, MySQL, Redis, Nginx, Asterisk, ODBC)
+- `install.sh` - Full installation (PHP, MySQL, Redis, Nginx, FreeSWITCH built from source)
 - `update.sh` - Application update with backup
 - `uninstall.sh` - Clean removal
 - `troubleshoot.sh` - Diagnostic tool
-- `templates/` - Nginx, Supervisor, Asterisk, Fail2Ban config templates
+- `lib/freeswitch.sh` - FreeSWITCH build/config library (also used by `update.sh` and the cutover scripts)
+- `templates/` - Nginx, Supervisor, systemd, Fail2Ban config templates
 
 Supports Ubuntu 22.04+, Debian 12+, CentOS 9+, AlmaLinux 9+.
 
@@ -221,7 +225,7 @@ Supports Ubuntu 22.04+, Debian 12+, CentOS 9+, AlmaLinux 9+.
 
 2. **CDR Partitioning**: The `call_records` table is partitioned by month on `call_start`. Always include `call_start` in WHERE clauses.
 
-3. **SIP Provisioning**: SIP accounts are provisioned to Asterisk realtime tables automatically via `SipProvisioningService`.
+3. **SIP Provisioning**: FreeSWITCH asks the engine for each SIP account at registration time (mod_xml_curl); `SipProvisioningService` flushes/reloads the switch over ESL when an account changes.
 
 4. **Admin-Reseller Assignment**: Regular Admins and Recharge Admins are assigned to specific resellers via `admin_resellers` pivot table.
 

@@ -64,7 +64,7 @@ class BroadcastCallHandler:
                         for q in questions:
                             q_type = q.get("type", "question")
                             voice_path = q.get("voice_file_path", voice_file)
-                            # Remove .wav extension if present (Asterisk adds it)
+                            # Stored without extension; voice_file_path() adds .wav when playing
                             if voice_path and voice_path.endswith(".wav"):
                                 voice_path = voice_path[:-4]
 
