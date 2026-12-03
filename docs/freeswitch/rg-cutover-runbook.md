@@ -282,8 +282,13 @@ nginx -t && systemctl reload nginx
 All must hold:
 
 1. `fs_cli -x 'sofia status'` → 2 profiles RUNNING; `fs_cli -x 'sofia status gateway'` → `trunk-both-4` listed.
-2. Phones re-registering, climbing towards the ~4,000 seen in `ps_contacts`:
+2. Phones re-registering: on 2026-12-03 only **5** were registered on Asterisk
+   (the dialer `100.66.0.108`/`.103` x3, re-registering every <=2 min, + 2 phones at
+   60 min or more), not thousands. Expect the dialer within ~2 min; the others when their
+   registration expires (inbound calls to them wait for that; their outbound calls
+   work at once, each INVITE is authenticated on its own):
    `fs_cli -x 'sofia status profile internal reg' | grep -c '^User:'`.
+   The real test is the dialer's own traffic: answered calls with `rtp_cust_rx_count > 0`.
 3. One test call each way: a test SIP account → mobile, and the carrier → a test DID.
 4. Admin → Active Calls shows both while up.
 5. CDRs `ANSWERED` with billsec and `total_cost`:
