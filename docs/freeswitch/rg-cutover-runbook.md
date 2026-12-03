@@ -67,16 +67,39 @@ systemctl is-enabled freeswitch      # expect: disabled
 cat /root/fs-cutover-snapshot/asterisk-packages.txt   # expect: asterisk=1:20.6.0~dfsg+~cs6.13.40431414-2build5 and its modules
 ```
 
-**1.6 Tag the deployed app** (rollback returns to this).
+**1.6 Commit what is running, then tag it** (rollback runs
+`git checkout -f pre-freeswitch-cutover`: the tag must be the code RG runs NOW,
+not the last commit made there).
+
+RG is a git checkout, but deploys copy files over it without committing. Seen
+2026-12-03: HEAD `2cac5fc` (2026-06-06) with **117 modified files**, the
+July QoS work among them. Tagging HEAD as it stands would make a rollback restore
+June's code. Commit the working tree first: it is the deployed state.
 
 ```bash
 # As the repo owner (git refuses a www-data-owned repo when run as root).
-cd /var/www/rswitch && sudo -u www-data git status --short    # must be empty; commit or save prod edits first
-sudo -u www-data git tag -f pre-freeswitch-cutover
+cd /var/www/rswitch
+sudo -u www-data git status --short | wc -l                        # 2026-12-03: 117
+sudo -u www-data git status --short --untracked-files=all | grep '^??'
 ```
 
-If `/var/www/rswitch` is not a git checkout, the snapshot already saved
-`app.tgz` and rollback restores from it.
+Read the untracked list before adding it. It must hold only code (new
+migrations, views, scripts). Nothing with secrets or customer data: `.env*`,
+`*.sql`, `*.csv`, recordings, `python-services/venv`. Anything like that goes in
+`.git/info/exclude` first. Then:
+
+```bash
+sudo -u www-data git add -A
+sudo -u www-data git -c user.name='RG production' -c user.email='root@localhost' \
+    commit -q -m "RG production state before the FreeSWITCH cutover"
+sudo -u www-data git status --short | wc -l                        # expect: 0
+sudo -u www-data git tag -f pre-freeswitch-cutover
+sudo -u www-data git diff --stat pre-freeswitch-cutover | tail -n 1   # expect: no output (tag == running code)
+```
+
+This commit stays on RG only (RG has no git remote to push to). If
+`/var/www/rswitch` is not a git checkout, the snapshot already saved `app.tgz`
+and rollback restores from it.
 
 **1.7 Trunk From domain** (FreeSWITCH takes it from `trunks`, Asterisk had it on the endpoint).
 
@@ -254,8 +277,23 @@ from the admin page.
   `.deb`s, rollback still works after the purge: 18 s in the rehearsal).
 - Review the deferred minors from Plans 1–3.
 
-## Not yet done on RG
+## Status on RG
 
-`snapshot-asterisk.sh` and `preflight.sh` have only run in the rehearsal. Running
-them on RG (both read-only) is the first step of section 1 and needs an explicit
-go-ahead; its preflight failures become the pre-window to-do list.
+**2026-12-03: first read-only `preflight.sh` on RG** (no snapshot dir; scripts
+in `/root/fs-preflight/`; 33 live calls before and after, Asterisk uptime
+unbroken). 19 failures, all of them pre-window work:
+
+| Section | Result | Fixed by |
+|---|---|---|
+| 1–2 FreeSWITCH build and config | 6 FAIL | 1.3, 1.4 |
+| 3 Environment | 13 FAIL (only `LISTEN_TOKEN_SECRET` OK) | 2.2 `write-env.sh` |
+| 4 Engine grants (`python_svc`) | all OK | — |
+| 5 Trunk From domain | reported OK, really FAIL: `trunks.from_domain` did not exist (query error was hidden; check fixed since) | 1.7 |
+| 6 Ports | 8021, 8084 free; 5060 asterisk (INFO) | the window |
+| 7 kombu | 5.6.2 OK | — |
+| 8 Disk | 53 GB free | — |
+
+Also found then: the app checkout's HEAD is June's (see 1.6), and Asterisk had
+been restarted by hand at 06:12 that morning (the server itself was up 249 days).
+
+`snapshot-asterisk.sh` has still only run in the rehearsal.

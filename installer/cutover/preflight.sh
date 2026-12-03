@@ -68,7 +68,7 @@ xml_e=$(get FS_XML_SECRET "$ENGINE_ENV"); xml_f=$(get FREESWITCH_XML_SECRET "$FS
 DB_HOST=$(get DB_HOST "$LARAVEL_ENV"); DB_PORT=$(get DB_PORT "$LARAVEL_ENV")
 DB_NAME=$(get DB_DATABASE "$LARAVEL_ENV")
 app_sql() { MYSQL_PWD=$(get DB_PASSWORD "$LARAVEL_ENV") mysql -h "${DB_HOST:-127.0.0.1}" -P "${DB_PORT:-3306}" \
-    -u "$(get DB_USERNAME "$LARAVEL_ENV")" "$DB_NAME" -N -B -e "$1" 2>/dev/null; }
+    -u "$(get DB_USERNAME "$LARAVEL_ENV")" "$DB_NAME" -N -B -e "$1"; }   # stderr shown: errors must be visible
 # The URL (it holds the engine's DB password) goes through the environment, not argv.
 read -r ENG_USER ENG_PASS ENG_HOST ENG_PORT < <(RSWITCH_DB_URL="$(get DATABASE_URL "$ENGINE_ENV")" python3 - <<'PY'
 import os
@@ -134,15 +134,24 @@ fi
 echo "5. Trunk From domain"
 # A carrier that needs a From domain had it on its Asterisk endpoint; FreeSWITCH
 # takes it from trunks.from_domain. Matched on the value, not the endpoint name.
-if [[ -z "$(app_sql "SHOW TABLES LIKE 'ps_endpoints'")" ]]; then
+# Every query's exit status is checked: empty output from a FAILED query (no DB
+# access, or the from_domain migration not run yet) is not "nothing to fix".
+# RG on 2026-12-03 passed this check with the column missing (error 1054 hidden).
+if ! has_ps=$(app_sql "SHOW TABLES LIKE 'ps_endpoints'"); then
+    bad "cannot query the app database as the Laravel .env user"
+elif [[ -z "$has_ps" ]]; then
     info "no ps_endpoints table (nothing to carry over)"
-else
-    lost=$(app_sql "SELECT DISTINCT e.from_domain FROM ps_endpoints e
+elif ! has_col=$(app_sql "SHOW COLUMNS FROM trunks LIKE 'from_domain'") || [[ -z "$has_col" ]]; then
+    bad "trunks.from_domain column missing: run migration 2026_11_08_000001_add_from_domain_to_trunks (runbook 1.7)"
+elif ! lost=$(app_sql "SELECT DISTINCT e.from_domain FROM ps_endpoints e
         WHERE COALESCE(e.from_domain, '') <> ''
           AND e.id NOT IN (SELECT username FROM sip_accounts)
-          AND NOT EXISTS (SELECT 1 FROM trunks t WHERE t.from_domain = e.from_domain)")
-    if [[ -z "$lost" ]]; then ok "every Asterisk trunk From domain is set on a trunk"
-    else bad "From domain(s) not on any trunk: $(echo "$lost" | tr '\n' ' ')(set trunks.from_domain)"; fi
+          AND NOT EXISTS (SELECT 1 FROM trunks t WHERE t.from_domain = e.from_domain)"); then
+    bad "From domain query failed"
+elif [[ -z "$lost" ]]; then
+    ok "every Asterisk trunk From domain is set on a trunk"
+else
+    bad "From domain(s) not on any trunk: $(echo "$lost" | tr '\n' ' ')(set trunks.from_domain)"
 fi
 
 echo "6. Ports"
