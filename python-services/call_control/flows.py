@@ -26,7 +26,7 @@ from call_control.call_end_handler import CallEndHandler
 from call_control.dialstring import trunk_id
 from call_control.forward_handler import ForwardCallHandler
 from call_control.fs_identity import trunk_endpoint_for_ip
-from call_control.fs_vars import dial_status
+from call_control.fs_vars import dial_status, unanswered_status
 from call_control.inbound_handler import InboundCallHandler
 from call_control.outbound_handler import OutboundCallHandler
 from shared.config import get_settings
@@ -273,14 +273,30 @@ async def dial(conn, dial_string: str, timeout, *, trunk_leg: bool,
         conn.local_vars[_CONTINUE_ON_FAIL_SET] = "1"
 
     started = time.monotonic()
-    await conn.execute("bridge", target)
+    done = await conn.execute("bridge", target)
     elapsed = time.monotonic() - started
 
     status = dial_status(conn.channel_vars.get("variable_originate_disposition", ""))
+    if status == "ANSWER" and not _caller_answered(conn, done):
+        # 183 early media then a failure: bridged (SUCCESS) but never answered.
+        status = unanswered_status(conn.channel_vars)
     await conn.set_variable("DIALSTATUS", status)
     # DIALEDTIME: how long Dial() ran (ring + talk), excluding routing time.
     await conn.set_variable("DIALEDTIME", str(int(elapsed)))
     return status
+
+
+def _caller_answered(conn, done: dict) -> bool:
+    """Was the caller answered by this bridge? (Nothing in these flows answers it
+    before bridging.) The CHANNEL_EXECUTE_COMPLETE event carries the live answer
+    time (0 = never); answer_epoch only exists once the channel has hung up.
+    Unknown -> trust FreeSWITCH's SUCCESS, as before."""
+    answered_at = done.get("Caller-Channel-Answered-Time")
+    if answered_at is None:
+        answered_at = conn.channel_vars.get("variable_answer_epoch")
+    if answered_at is None:
+        return True
+    return answered_at not in ("", "0")
 
 
 async def finish(conn, session) -> None:

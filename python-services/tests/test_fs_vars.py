@@ -190,3 +190,20 @@ def test_answered_msec_is_the_raw_billmsec_when_answered():
 def test_answered_msec_is_empty_when_not_answered():
     v = {"variable_originate_disposition": "NO_ANSWER", "variable_billmsec": "0"}
     assert translate("ANSWEREDMSEC", v, {}) == ""
+
+
+# A bridge that only reached early media (183, no 200 OK) reports SUCCESS too; the
+# caller's hangup event says it was never answered (answer_epoch 0).
+def test_fallback_early_media_without_answer_is_not_answered():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_answer_epoch": "0",
+         "variable_billmsec": "0", "variable_last_bridge_hangup_cause": "NORMAL_CLEARING"}
+    assert translate("DIALSTATUS", v, {}) == "NOANSWER"
+    assert translate("ANSWEREDTIME", v, {}) == ""
+    assert translate("ANSWEREDMSEC", v, {}) == ""
+
+
+def test_fallback_answered_call_still_answered():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_answer_epoch": "1794128370",
+         "variable_billmsec": "7139"}
+    assert translate("DIALSTATUS", v, {}) == "ANSWER"
+    assert translate("ANSWEREDMSEC", v, {}) == "7139"

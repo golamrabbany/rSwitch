@@ -64,6 +64,37 @@ def dial_status(fs_disposition: str) -> str:
     return _DIAL_STATUS.get((fs_disposition or "").upper(), "CHANUNAVAIL")
 
 
+# A bridge that only reached early media (183 + SDP, then a failure and no 200 OK)
+# still reports originate_disposition=SUCCESS: SUCCESS means "bridged", not
+# "answered". Asterisk's DIALSTATUS=ANSWER meant a real answer, so such a call is
+# classed by the carrier leg's cause instead, as Asterisk stored it on RG
+# (cause 16/19 -> NO ANSWER, 17 -> BUSY, 127 -> CANCEL, anything else FAILED).
+_UNANSWERED_STATUS = {
+    "NORMAL_CLEARING": "NOANSWER",
+    "NO_ANSWER": "NOANSWER",
+    "NO_USER_RESPONSE": "NOANSWER",
+    "USER_BUSY": "BUSY",
+    "ORIGINATOR_CANCEL": "CANCEL",
+}
+
+
+def unanswered_status(v: dict) -> str:
+    """DIALSTATUS for a bridge whose caller was never answered."""
+    cause = _first(v, "variable_last_bridge_hangup_cause", "variable_bridge_hangup_cause",
+                   "variable_originate_failed_cause", "variable_hangup_cause") or ""
+    return _UNANSWERED_STATUS.get(cause.upper(), "CHANUNAVAIL")
+
+
+def _fallback_dial_status(v: dict) -> Optional[str]:
+    if not v.get("variable_originate_disposition"):
+        return None
+    status = dial_status(v["variable_originate_disposition"])
+    # The caller's hangup event: answer_epoch is "0" when it was never answered.
+    if status == "ANSWER" and v.get("variable_answer_epoch") in ("0", ""):
+        return unanswered_status(v)
+    return status
+
+
 def q850(cause_name: str) -> str:
     """FreeSWITCH cause name → Q.850 code string.
 
@@ -180,7 +211,7 @@ def _answeredmsec(v: dict) -> Optional[str]:
     """Talk time in milliseconds, exact (for trunk cost); "" when not answered."""
     if not v.get("variable_originate_disposition"):
         return None
-    if dial_status(v["variable_originate_disposition"]) != "ANSWER":
+    if _fallback_dial_status(v) != "ANSWER":
         return ""
     raw = v.get("variable_billmsec")
     return raw if raw and raw.isdecimal() else "0"
@@ -189,7 +220,7 @@ def _answeredmsec(v: dict) -> Optional[str]:
 def _answeredtime(v: dict) -> Optional[str]:
     if not v.get("variable_originate_disposition"):
         return None
-    if dial_status(v["variable_originate_disposition"]) != "ANSWER":
+    if _fallback_dial_status(v) != "ANSWER":
         return ""
     return _billsec(v) or "0"
 
@@ -198,8 +229,7 @@ def _answeredtime(v: dict) -> Optional[str]:
 # (local_vars win). These fallbacks answer them from the caller's hangup event
 # alone, so leg_events can finalise a CDR if the engine restarted mid-call.
 _TABLE = {
-    "DIALSTATUS": lambda v: (dial_status(v["variable_originate_disposition"])
-                             if v.get("variable_originate_disposition") else None),
+    "DIALSTATUS": _fallback_dial_status,
     "ANSWEREDTIME": _answeredtime,
     "ANSWEREDMSEC": _answeredmsec,
     "DIALEDTIME": lambda v: v.get("variable_duration") or None,

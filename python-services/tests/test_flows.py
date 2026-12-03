@@ -40,10 +40,18 @@ class FakeConn:
     async def execute(self, app, arg=""):
         self.executed.append((app, arg))
         if app == "bridge":
-            disposition = self._bridges.pop(0) if self._bridges else "SUCCESS"
-            self.channel_vars["variable_originate_disposition"] = disposition
+            result = self._bridges.pop(0) if self._bridges else "SUCCESS"
+            if not isinstance(result, dict):  # a disposition; SUCCESS = answered
+                result = {"variable_originate_disposition": result,
+                          "Caller-Channel-Answered-Time":
+                              "1794128370318888" if result == "SUCCESS" else "0"}
+            # Variables stick to the channel; the other headers are only on the
+            # CHANNEL_EXECUTE_COMPLETE event bridge returns (as in esl_protocol).
+            self.channel_vars.update({k: v for k, v in result.items() if k.startswith("variable_")})
             if self._bridge_seconds:
                 await asyncio.sleep(self._bridge_seconds)
+            return {"Event-Name": "CHANNEL_EXECUTE_COMPLETE",
+                    **{k: v for k, v in result.items() if not k.startswith("variable_")}}
         return {"Event-Name": "CHANNEL_EXECUTE_COMPLETE"}
 
     async def api(self, command):
@@ -590,3 +598,45 @@ async def test_run_broadcast_answers_waits_then_hands_to_handler(monkeypatch):
     await flows.run_broadcast(conn, BroadcastDb())
     assert order == ["answer", "sleep", "handler", "hangup"]
     assert ("sleep", "500") in conn.executed
+
+
+# --- early media, never answered (seen on RG 2026-12-04) ---------------------
+# The carrier sends 183 + SDP, then fails without a 200 OK. FreeSWITCH reports
+# originate_disposition=SUCCESS for that bridge, but the caller was never answered.
+
+def early_media_then(cause):
+    return {"variable_originate_disposition": "SUCCESS", "Caller-Channel-Answered-Time": "0",
+            "Answer-State": "early", "variable_last_bridge_hangup_cause": cause}
+
+
+@pytest.mark.parametrize("cause, status", [
+    ("NORMAL_CLEARING", "NOANSWER"),    # Asterisk: cause 16 -> NO ANSWER
+    ("NO_ANSWER", "NOANSWER"),
+    ("USER_BUSY", "BUSY"),
+    ("ORIGINATOR_CANCEL", "CANCEL"),    # caller hung up during the ringback
+    ("NORMAL_UNSPECIFIED", "CHANUNAVAIL"),  # Asterisk: cause 31 -> FAILED
+])
+async def test_early_media_without_answer_is_not_answered(handlers, cause, status):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn([early_media_then(cause)], hangup_vars={"variable_billmsec": "0"})
+    await flows.run_outbound(conn, None)
+    assert conn.local_vars["DIALSTATUS"] == status
+    assert handlers["call_end"].seen["ANSWEREDTIME"] == ""
+
+
+async def test_early_media_failure_goes_to_failover(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn([early_media_then("NORMAL_CLEARING"), "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert len(conn.bridges()) == 2
+
+
+async def test_answered_bridge_is_still_answered(handlers):
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn([{"variable_originate_disposition": "SUCCESS",
+                      "Caller-Channel-Answered-Time": "1794128370318888",
+                      "variable_last_bridge_hangup_cause": "NORMAL_CLEARING"}],
+                    hangup_vars={"variable_billmsec": "7139"})
+    await flows.run_outbound(conn, None)
+    assert conn.local_vars["DIALSTATUS"] == "ANSWER"
+    assert handlers["call_end"].seen["ANSWEREDTIME"] == "7"
