@@ -24,9 +24,10 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis as redis_lib
 from sqlalchemy import text, func
@@ -83,6 +84,85 @@ def _weighted_select(routes):
     # Weighted random selection
     weights = [max(r.weight or 1, 1) for r in candidates]
     return random.choices(candidates, weights=weights, k=1)[0]
+
+
+_DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _seconds_of_day(value) -> Optional[int]:
+    """A MySQL TIME (timedelta), datetime.time or 'HH:MM[:SS]' string -> seconds."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, timedelta):
+        return int(value.total_seconds()) % 86400
+    if isinstance(value, dt_time):
+        return value.hour * 3600 + value.minute * 60 + value.second
+    parts = [int(p) for p in str(value).split(":")]
+    parts += [0] * (3 - len(parts))
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def route_active_at(route, at: datetime) -> bool:
+    """Whether a trunk route's time restrictions allow it at ``at`` (aware).
+
+    Same rules as the admin preview (RouteSelectionService::matchesTimeWindow):
+    evaluated in the route's timezone (UTC when empty or unknown); days_of_week
+    ('mon,tue,...') applies on its own; time_start..time_end is [start, end),
+    and an end before the start is an overnight window. A missing start means
+    midnight, a missing end the end of the day.
+    """
+    zone = timezone.utc
+    if getattr(route, "timezone", None):
+        try:
+            zone = ZoneInfo(route.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning(f"route {getattr(route, 'id', '?')}: unknown timezone "
+                           f"{route.timezone!r}, using UTC")
+    local = at.astimezone(zone)
+
+    days = getattr(route, "days_of_week", None)
+    if days:
+        allowed = {d.strip().lower() for d in str(days).split(",") if d.strip()}
+        if _DAY_NAMES[local.weekday()] not in allowed:
+            return False
+
+    start = _seconds_of_day(getattr(route, "time_start", None))
+    end = _seconds_of_day(getattr(route, "time_end", None))
+    if start is None and end is None:
+        return True
+    start = 0 if start is None else start
+    end = 86400 if end is None else end
+    now = local.hour * 3600 + local.minute * 60 + local.second
+    if start <= end:
+        return start <= now < end
+    return now >= start or now < end
+
+
+def active_routes(routes, at: datetime):
+    """The routes whose time restrictions allow them at ``at``, order kept."""
+    return [r for r in routes if route_active_at(r, at)]
+
+
+def cli_owner_can_pay(owner, rate_row) -> bool:
+    """Whether a random-CLI pool number's owner passes the call's admission rules.
+
+    The owner is the billed party, so it faces the same gates the call will:
+    a rate for the destination (else CLIENT_NO_RATE), and for prepaid owners
+    min_balance_for_calls plus the first billable block (affordable_seconds).
+    Skipping an owner here lets the next pool number be tried instead.
+    """
+    if rate_row is None:
+        return False
+    if owner.billing_type != "prepaid":
+        return True
+    available = Decimal(str(owner.balance or 0)) + Decimal(str(owner.credit_limit or 0))
+    if available < Decimal(str(owner.min_balance_for_calls or 0)):
+        return False
+    per_minute = Decimal(str(rate_row.rate_per_minute or 0))
+    if per_minute <= 0:
+        return True
+    return affordable_seconds(available, per_minute, rate_row.min_duration,
+                              rate_row.billing_increment, rate_row.connection_fee) > 0
 
 
 def _get_redis() -> redis_lib.Redis:
@@ -280,27 +360,28 @@ class OutboundCallHandler:
             ).fetchall()
 
             chosen = None
+            # Rates are stored in 880 form: look up with the normalized number,
+            # as the client rate gate below does (the raw 017... found no rate,
+            # which silently skipped this check).
+            cand_dest = normalize_bd_msisdn(extension)
             for cand in candidates:
-                # Affordability: prepaid CLI owner must cover at least 1s at the rate.
-                if cand.billing_type == "prepaid":
-                    avail = Decimal(str(cand.balance or 0)) + Decimal(str(cand.credit_limit or 0))
-                    if avail <= Decimal(str(cand.min_balance_for_calls or 0)) or avail <= Decimal("0"):
-                        continue
+                rate_chk = None
+                if cand.rate_group_id:
                     rate_chk = session.execute(
                         text("""
-                            SELECT rate_per_minute FROM rates
+                            SELECT rate_per_minute, min_duration, billing_increment, connection_fee
+                            FROM rates
                             WHERE rate_group_id = :rg AND status = 'active'
                               AND effective_date <= CURDATE()
                               AND (end_date IS NULL OR end_date > CURDATE())
                               AND :dest LIKE CONCAT(prefix, '%')
                             ORDER BY LENGTH(prefix) DESC LIMIT 1
                         """),
-                        {"rg": cand.rate_group_id, "dest": extension},
+                        {"rg": cand.rate_group_id, "dest": cand_dest},
                     ).first()
-                    if rate_chk and Decimal(str(rate_chk.rate_per_minute)) > 0:
-                        rps = Decimal(str(rate_chk.rate_per_minute)) / Decimal("60")
-                        if avail < rps:
-                            continue
+                # The owner is billed: it must pass the call's own admission rules.
+                if not cli_owner_can_pay(cand, rate_chk):
+                    continue
                 chosen = cand
                 break
 
@@ -636,6 +717,8 @@ class OutboundCallHandler:
             """),
             {"dest": extension},
         ).fetchall()
+        # Time-restricted routes (office hours, weekdays...) only while allowed.
+        routes = active_routes(routes, datetime.now(timezone.utc))
 
         if not routes:
             # No trunk route — create CDR with FAILED and play wrong_number

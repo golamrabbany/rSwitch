@@ -91,13 +91,19 @@ if ($action === 'up') {
         $trunk503 = Trunk::factory()->create($trunkFields + ['name' => 'E2E carrier 503', 'host' => $carrier503Ip]);
 
         $routes = [
-            // Priority 5, not 1: _weighted_select pools EVERY route sharing the best
-            // priority across prefix lengths, so a priority-1 '999' route would
-            // compete at random with the '9995' routes below (existing behaviour).
+            // Generic route for 999...; longer prefixes below win over it.
             TrunkRoute::factory()->create(['trunk_id' => $trunk->id, 'prefix' => '999', 'priority' => 5]),
             // 9995...: primary always fails (503), failover answers.
             TrunkRoute::factory()->create(['trunk_id' => $trunk503->id, 'prefix' => '9995', 'priority' => 1]),
             TrunkRoute::factory()->create(['trunk_id' => $trunk->id, 'prefix' => '9995', 'priority' => 2]),
+            // 9997...: a route usable only UTC now+2h..+3h that dials with a '55' prefix.
+            // Outside that window the call must use the generic '999' route instead (no
+            // prefix). Same trunk, so trunk health cannot decide it.
+            TrunkRoute::factory()->create(['trunk_id' => $trunk->id, 'prefix' => '9997', 'priority' => 1,
+                'add_prefix' => '55',
+                'timezone' => 'UTC',
+                'time_start' => now('UTC')->addHours(2)->format('H:i:00'),
+                'time_end' => now('UTC')->addHours(3)->format('H:i:00')]),
         ];
 
         $did = Did::factory()->create([

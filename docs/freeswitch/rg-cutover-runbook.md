@@ -143,6 +143,18 @@ cd /var/www/rswitch && sudo -u www-data php artisan migrate --force --realpath \
 mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "UPDATE trunks SET from_domain='10.246.31.4' WHERE id=4"
 ```
 
+**1.7b Widen `trunk_routes.days_of_week`** (20 -> 30: six or seven days did not
+fit). Additive and in place (no table rebuild); the old code is unaffected.
+
+```bash
+mysql --defaults-file=/etc/mysql/debian.cnf rswitch -e "SET SESSION lock_wait_timeout=3;
+  ALTER TABLE trunk_routes MODIFY days_of_week VARCHAR(30) COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
+  ALGORITHM=INPLACE, LOCK=NONE;
+  INSERT INTO migrations (migration, batch) SELECT '2026_12_03_000001_widen_days_of_week_on_trunk_routes',
+  COALESCE(MAX(batch),0)+1 FROM migrations WHERE NOT EXISTS (SELECT 1 FROM migrations
+  WHERE migration='2026_12_03_000001_widen_days_of_week_on_trunk_routes');"
+```
+
 **1.8 Preflight.**
 
 ```bash

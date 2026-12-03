@@ -312,6 +312,13 @@ IFS=$'\t' read -r disp cause <<<"$(latest "disposition, hangup_cause")"
 check 15 "unregistered: rejected" "FAILED" "$disp"
 check 15 "unregistered: reason" "CALLEE_NOT_REGISTERED" "$cause"
 
+# --- 16. time-restricted route outside its window ----------------------------------------
+# 9997... has a specific route (dials '55'+number) allowed only UTC now+2h..+3h. Now
+# it must be skipped and the generic '999' route used: the number goes out unprefixed.
+phone_call uac_call_fail.xml 99971234 "$SIP_A" "$SIP_A_PW"
+settle
+check 16 "outside its window: generic route dialled" "99971234" "$(latest "destination")"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"
