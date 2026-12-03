@@ -339,3 +339,20 @@ throughout and Asterisk's uptime unbroken.
   sections 1–3 and 5; all are fixed by 1.3, 1.4, 1.7 and 2.2.
 - Note: the snapshot was taken BEFORE 1.3/1.4. Take it again just before the
   window if `/etc/asterisk`, `ps_*` or fail2ban change in between.
+
+**2026-12-03, later still: 1.1–1.4 and 1.7 done on RG.** 35–38 live calls up
+throughout; Asterisk, MySQL, nginx, PHP-FPM and supervisor never restarted.
+- The build packages were installed with `--no-upgrade` and
+  `NEEDRESTART_SUSPEND=1`: 22 new, 0 upgraded. Plain `apt-get install` would
+  have upgraded `libssl3t64`/`openssl`/`libtiff`, and needrestart could then
+  restart Asterisk and MySQL mid-day. `fs_install_build_deps` does NOT do this
+  yet: on a live box, use those flags.
+- 1.3 ran as `systemd-run --unit=rswitch-fs-build -p CPUQuota=2000% -p Nice=19
+  -p IOSchedulingClass=idle`: **4.5 min** (not 30–40), load peak 3.4. Result
+  `FreeSWITCH 1.10.12-release … git a88d069`. Asterisk's `res_fax_spandsp`
+  still links the system `libspandsp.so.2`; the build installed `.so.4` in
+  `/usr/local/lib`.
+- 1.7 ran as a direct `ALTER … ALGORITHM=INSTANT` with `lock_wait_timeout=3`
+  (MySQL 8.0.46), plus a `migrations` row (batch 8). Trunk 4 is `MMCL-001`.
+- Preflight: **14 failed, all in sections 2–3 (`write-env.sh`, step 2.2)**.
+  Everything else is OK. Next step: the window.
