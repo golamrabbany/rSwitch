@@ -49,9 +49,18 @@ fs_ref() {
     sed -n "s/^ARG ${name}=//p" "$repo_root/docker/freeswitch/Dockerfile" | head -n 1
 }
 
+# Safe on a live switch (the RG cutover builds while Asterisk carries calls):
+#  --no-upgrade   an already-installed package is left at its version. Without it
+#                 apt upgrades libssl-dev/libtiff-dev to the candidate, which drags
+#                 libssl3t64/openssl/libtiff6 along (RG, 2026-12-03).
+#  NEEDRESTART_*  needrestart would then restart every service using the new
+#                 library (Asterisk, MySQL, nginx, PHP-FPM): live calls drop.
+# Running processes keep the library they loaded, so nothing changes until the
+# services restart on their own schedule.
 fs_install_build_deps() {
     DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y -qq --no-install-recommends --no-upgrade \
         git ca-certificates build-essential cmake automake autoconf libtool libtool-bin \
         pkg-config libssl-dev zlib1g-dev libsqlite3-dev libcurl4-openssl-dev libpcre3-dev \
         libspeex-dev libspeexdsp-dev libedit-dev libldns-dev libsndfile1-dev libtiff-dev \

@@ -345,8 +345,7 @@ throughout; Asterisk, MySQL, nginx, PHP-FPM and supervisor never restarted.
 - The build packages were installed with `--no-upgrade` and
   `NEEDRESTART_SUSPEND=1`: 22 new, 0 upgraded. Plain `apt-get install` would
   have upgraded `libssl3t64`/`openssl`/`libtiff`, and needrestart could then
-  restart Asterisk and MySQL mid-day. `fs_install_build_deps` does NOT do this
-  yet: on a live box, use those flags.
+  restart Asterisk and MySQL mid-day. `fs_install_build_deps` now sets both.
 - 1.3 ran as `systemd-run --unit=rswitch-fs-build -p CPUQuota=2000% -p Nice=19
   -p IOSchedulingClass=idle`: **4.5 min** (not 30–40), load peak 3.4. Result
   `FreeSWITCH 1.10.12-release … git a88d069`. Asterisk's `res_fax_spandsp`
