@@ -21,6 +21,7 @@ Flow:
 import json
 import logging
 import os
+import random
 import re
 import time
 import uuid
@@ -30,7 +31,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis as redis_lib
-from sqlalchemy import text, func
+from sqlalchemy import bindparam, text, func
 from sqlalchemy.orm import Session
 
 from call_control.connection import CallConnection
@@ -190,6 +191,55 @@ async def callee_registered(conn, extension: str) -> bool:
     reply = (reply or "").strip()
     return bool(reply) and not reply.startswith("error/")
 
+# Random CLI pool ids per reseller, refreshed once a minute. The whole pick used to be
+# one `ORDER BY RAND()` over every user of the reseller on every call: a full scan and
+# filesort (~30-70 ms with 2000 accounts on RG) that blocked the engine's event loop.
+_CLI_POOL_TTL = 60.0
+_CLI_POOL_SAMPLE = 50
+_cli_pool_cache: dict[int, tuple[float, list[int]]] = {}
+
+_CLI_POOL_IDS = text("""
+    SELECT s.id FROM sip_accounts s JOIN users u ON u.id = s.user_id
+    WHERE u.parent_id = :rid AND s.status = 'active' AND u.status = 'active'
+      AND s.caller_id_number IS NOT NULL AND s.caller_id_number <> ''
+    UNION
+    SELECT s.id FROM sip_accounts s JOIN users u ON u.id = s.user_id
+    WHERE u.id = :rid AND s.status = 'active' AND u.status = 'active'
+      AND s.caller_id_number IS NOT NULL AND s.caller_id_number <> ''
+""")
+
+_CLI_CANDIDATES = text("""
+    SELECT s.id AS sip_id, s.caller_id_number,
+           u.id AS uid, u.parent_id, u.balance, u.credit_limit,
+           u.billing_type, u.rate_group_id, u.min_balance_for_calls,
+           u.destination_whitelist_enabled,
+           u.daily_call_limit, u.daily_spend_limit
+    FROM sip_accounts s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.id IN :ids
+      AND s.status = 'active' AND u.status = 'active'
+      AND s.caller_id_number IS NOT NULL AND s.caller_id_number <> ''
+""").bindparams(bindparam("ids", expanding=True))
+
+
+def random_cli_candidates(session: Session, reseller_id: int, self_sip_id: int) -> list:
+    """Up to 50 numbers of the reseller's pool (its clients' and its own), in random
+    order, never the calling account. Status and balances are read fresh for the
+    sampled rows (by primary key); only the list of pool ids is cached."""
+    now = time.monotonic()
+    hit = _cli_pool_cache.get(reseller_id)
+    if hit is None or now - hit[0] >= _CLI_POOL_TTL:
+        ids = [r[0] for r in session.execute(_CLI_POOL_IDS, {"rid": reseller_id})]
+        hit = (now, ids)
+        _cli_pool_cache[reseller_id] = hit
+    pool = [i for i in hit[1] if i != self_sip_id]
+    picked = random.sample(pool, min(_CLI_POOL_SAMPLE, len(pool)))
+    if not picked:
+        return []
+    rows = {r.sip_id: r for r in session.execute(_CLI_CANDIDATES, {"ids": picked})}
+    return [rows[i] for i in picked if i in rows]
+
+
 class OutboundCallHandler:
     """Handles outbound call routing decisions via AGI."""
 
@@ -340,24 +390,7 @@ class OutboundCallHandler:
         random_cli_num = None
 
         if row.random_caller_id:
-            candidates = session.execute(
-                text("""
-                    SELECT s.id AS sip_id, s.caller_id_number,
-                           u.id AS uid, u.parent_id, u.balance, u.credit_limit,
-                           u.billing_type, u.rate_group_id, u.min_balance_for_calls,
-                           u.destination_whitelist_enabled,
-                           u.daily_call_limit, u.daily_spend_limit
-                    FROM sip_accounts s
-                    JOIN users u ON u.id = s.user_id
-                    WHERE (u.parent_id = :rid OR u.id = :rid)
-                      AND s.status = 'active' AND u.status = 'active'
-                      AND s.caller_id_number IS NOT NULL AND s.caller_id_number <> ''
-                      AND s.id <> :self_id
-                    ORDER BY RAND()
-                    LIMIT 50
-                """),
-                {"rid": row.parent_id, "self_id": row.id},
-            ).fetchall()
+            candidates = random_cli_candidates(session, row.parent_id, row.id)
 
             chosen = None
             # Rates are stored in 880 form: look up with the normalized number,
