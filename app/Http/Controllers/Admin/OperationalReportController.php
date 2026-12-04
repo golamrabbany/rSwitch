@@ -1327,7 +1327,7 @@ class OperationalReportController extends Controller
     {
         $authUser = auth()->user();
 
-        // Date range (default: today), at most 31 days.
+        // Date range (default: today)
         $dateFrom = $request->filled('date_from')
             ? Carbon::parse($request->date_from)->startOfDay()
             : Carbon::today()->startOfDay();
@@ -1339,39 +1339,18 @@ class OperationalReportController extends Controller
         if ($dateFrom->gt($dateTo)) {
             $dateFrom = $dateTo->copy()->startOfDay();
         }
+
+        // Limit to 31 days for hourly to keep results meaningful
         if ($dateFrom->diffInDays($dateTo) > 31) {
             $dateTo = $dateFrom->copy()->addDays(31)->endOfDay();
         }
 
-        $report = $this->hourlyReport($request, $authUser, $dateFrom, $dateTo);
+        // Use cdr_summary_hourly (fast) unless trunk filter is applied
+        $useSummary = !$request->filled('trunk_id');
 
-        // The page polls this (Accept: application/json) to refresh today's numbers in place.
-        if ($request->wantsJson()) {
-            return response()->json($report);
-        }
-
-        [$resellers, $trunks] = $this->getFilterOptions($authUser);
-        $clients = User::where('role', 'client')->orderBy('name')->get(['id', 'name', 'email']);
-
-        return view('admin.operational-reports.hourly-summary', compact(
-            'report', 'dateFrom', 'dateTo', 'resellers', 'clients', 'trunks'
-        ));
-    }
-
-    /**
-     * One row per hour of the day, in time order, plus totals.
-     *
-     * The summary table (refreshed every 5 minutes by cdr:aggregate) only knows user,
-     * reseller and hour, so any filter on trunk, disposition, call flow or call type
-     * must read call_records instead — otherwise the filter is silently ignored.
-     */
-    private function hourlyReport(Request $request, User $authUser, Carbon $dateFrom, Carbon $dateTo): array
-    {
-        $fromCalls = collect(['trunk_id', 'disposition', 'call_flow', 'call_type'])
-            ->contains(fn ($key) => $request->filled($key));
-
-        if (!$fromCalls) {
-            $query = DB::table('cdr_summary_hourly')->whereBetween('hour_start', [$dateFrom, $dateTo]);
+        if ($useSummary) {
+            $query = DB::table('cdr_summary_hourly')
+                ->whereBetween('hour_start', [$dateFrom, $dateTo]);
 
             if (!$authUser->isSuperAdmin()) {
                 $query->whereIn('user_id', $authUser->descendantIds());
@@ -1379,11 +1358,11 @@ class OperationalReportController extends Controller
             if ($request->filled('reseller_id')) {
                 $query->where('reseller_id', $request->reseller_id);
             }
-            if ($request->filled('user_id')) {
-                $query->where('user_id', $request->user_id);
+            if ($request->filled('client_id')) {
+                $query->where('user_id', $request->client_id);
             }
 
-            $byHour = $query->selectRaw('
+            $rawRows = $query->selectRaw('
                     HOUR(hour_start) as hour,
                     SUM(total_calls) as total_calls,
                     SUM(answered_calls) as answered_calls,
@@ -1391,18 +1370,20 @@ class OperationalReportController extends Controller
                     SUM(total_duration) as total_billsec
                 ')
                 ->groupByRaw('HOUR(hour_start)')
+                ->orderByRaw('HOUR(hour_start)')
                 ->get()
                 ->keyBy('hour');
         } else {
-            $query = CallRecord::query()->whereBetween('call_start', [$dateFrom, $dateTo]);
+            $query = CallRecord::query()
+                ->whereBetween('call_start', [$dateFrom, $dateTo]);
 
             if (!$authUser->isSuperAdmin()) {
                 $query->whereIn('user_id', $authUser->descendantIds());
             }
             $this->applyFilters($query, $request, $authUser);
 
-            // Same definitions as cdr:aggregate, so both paths agree.
-            $byHour = $query->selectRaw('
+            $rawRows = (clone $query)
+                ->selectRaw('
                     HOUR(call_start) as hour,
                     COUNT(*) as total_calls,
                     SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
@@ -1410,66 +1391,64 @@ class OperationalReportController extends Controller
                     COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
                 ')
                 ->groupByRaw('HOUR(call_start)')
-                ->toBase()
+                ->orderByRaw('HOUR(call_start)')
                 ->get()
                 ->keyBy('hour');
         }
 
-        // Drill-down into the CDR list: only meaningful when the range is one day.
-        $singleDay = $dateFrom->isSameDay($dateTo);
-        $carried = collect($request->only(['reseller_id', 'user_id', 'trunk_id', 'disposition', 'call_flow', 'call_type']))
-            ->filter(fn ($v) => $v !== null && $v !== '')
-            ->all();
-
-        $lastHour = $dateFrom->isToday() ? now()->hour : 23;
-        $rows = [];
-        for ($h = 0; $h <= $lastHour; $h++) {
-            $r = $byHour->get($h);
-            $total = (int) ($r->total_calls ?? 0);
-            $answered = (int) ($r->answered_calls ?? 0);
-            $billsec = (int) ($r->total_billsec ?? 0);
-
-            $rows[] = [
-                'hour' => $h,
-                'label' => sprintf('%02d:00 – %02d:00', $h, ($h + 1) % 24),
-                'total_calls' => $total,
-                'answered_calls' => $answered,
-                'failed_calls' => (int) ($r->failed_calls ?? 0),
-                'total_billsec' => $billsec,
-                'asr' => $total > 0 ? round($answered / $total * 100, 1) : 0,
-                'acd' => $answered > 0 ? (int) round($billsec / $answered) : 0,
-                'minutes' => round($billsec / 60, 1),
-                'drill_url' => $singleDay && $total > 0
-                    ? route('admin.cdr.index', array_merge([
-                        'date_from' => $dateFrom->toDateString(),
-                        'date_to' => $dateTo->toDateString(),
-                        'hour' => $h,
-                    ], $carried))
-                    : null,
-            ];
+        // Build hour array — only up to current hour if viewing today
+        $maxHour = $dateFrom->isToday() ? now()->hour + 1 : 24;
+        $rows = collect();
+        for ($h = 0; $h < $maxHour; $h++) {
+            if ($rawRows->has($h)) {
+                $row = $rawRows[$h];
+            } else {
+                $row = (object) [
+                    'hour' => $h,
+                    'total_calls' => 0,
+                    'answered_calls' => 0,
+                    'failed_calls' => 0,
+                    'total_billsec' => 0,
+                ];
+            }
+            $row->asr = $row->total_calls > 0 ? round(($row->answered_calls / $row->total_calls) * 100, 1) : 0;
+            $row->acd = $row->answered_calls > 0 ? round($row->total_billsec / $row->answered_calls) : 0;
+            $row->minutes = round($row->total_billsec / 60, 1);
+            $row->hour_label = sprintf('%02d:00 – %02d:00', $h, ($h + 1) % 24);
+            $rows->push($row);
         }
 
-        $sum = fn (string $k) => array_sum(array_column($rows, $k));
-        $total = $sum('total_calls');
-        $answered = $sum('answered_calls');
-        $billsec = $sum('total_billsec');
-
-        return [
-            'rows' => $rows,
-            'totals' => [
-                'total_calls' => $total,
-                'answered_calls' => $answered,
-                'failed_calls' => $sum('failed_calls'),
-                'total_billsec' => $billsec,
-                'asr' => $total > 0 ? round($answered / $total * 100, 1) : 0,
-                'acd' => $answered > 0 ? (int) round($billsec / $answered) : 0,
-                'minutes' => round($billsec / 60, 1),
-            ],
-            // Refreshing only makes sense while the range still includes the current hour.
-            'live' => $dateTo->isToday(),
-            'source' => $fromCalls ? 'calls' : 'summary',
-            'updated_at' => now()->format('H:i:s'),
+        // Totals (keep exact total_billsec so ACD is precise, not derived from
+        // the rounded minutes value).
+        $totalBillsec = $rows->sum('total_billsec');
+        $totals = [
+            'total_calls' => $rows->sum('total_calls'),
+            'answered_calls' => $rows->sum('answered_calls'),
+            'failed_calls' => $rows->sum('failed_calls'),
+            'total_billsec' => $totalBillsec,
+            'minutes' => round($totalBillsec / 60, 1),
         ];
+        $totals['asr'] = $totals['total_calls'] > 0 ? round(($totals['answered_calls'] / $totals['total_calls']) * 100, 1) : 0;
+        $totals['acd'] = $totals['answered_calls'] > 0 ? (int) round($totalBillsec / $totals['answered_calls']) : 0;
+
+        // Chart data — keep chronological (ASC) regardless of table order.
+        $chartLabels = $rows->map(fn($r) => sprintf('%02d:00', $r->hour))->values();
+        $chartAnswered = $rows->pluck('answered_calls')->values();
+        $chartFailed = $rows->pluck('failed_calls')->values();
+
+        // Table shows newest hour first (DESC); the chart above stays chronological.
+        $rows = $rows->reverse()->values();
+
+        // Filter options
+        [$resellers, $trunks] = $this->getFilterOptions($authUser);
+
+        $clients = User::where('role', 'client')->orderBy('name')->get(['id', 'name', 'email']);
+
+        return view('admin.operational-reports.hourly-summary', compact(
+            'rows', 'totals', 'dateFrom', 'dateTo',
+            'chartLabels', 'chartAnswered', 'chartFailed',
+            'resellers', 'clients', 'trunks'
+        ));
     }
 
     /**
