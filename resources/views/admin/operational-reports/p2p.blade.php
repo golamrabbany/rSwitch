@@ -242,7 +242,7 @@
                                 <span class="font-mono text-gray-900">{{ $record->callee }}</span>
                             </td>
                             <td class="px-3 py-2 text-center font-mono tabular-nums whitespace-nowrap">
-                                {{ sprintf('%02d:%02d', intdiv($record->duration, 60), $record->duration % 60) }}
+                                {{ sprintf('%02d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}
                             </td>
                             <td class="px-3 py-2 text-center font-mono tabular-nums whitespace-nowrap">
                                 {{ sprintf('%02d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}

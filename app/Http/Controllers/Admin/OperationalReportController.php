@@ -65,7 +65,7 @@ class OperationalReportController extends Controller
                 COUNT(*) as total,
                 SUM(disposition = 'ANSWERED' AND duration > 0) as answered,
                 SUM(disposition != 'ANSWERED') as failed,
-                COALESCE(SUM(CASE WHEN disposition = 'ANSWERED' THEN duration ELSE 0 END), 0) as secs,
+                COALESCE(SUM(CASE WHEN disposition = 'ANSWERED' THEN billsec ELSE 0 END), 0) as secs,
                 SUM(call_flow = 'trunk_to_sip') as inbound,
                 SUM(call_flow = 'sip_to_trunk') as outbound,
                 SUM(call_flow = 'sip_to_sip') as p2p,
@@ -377,7 +377,10 @@ class OperationalReportController extends Controller
         $totalCalls = (clone $statsQuery)->count();
         $answeredCalls = (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
         $asr = $totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 1) : 0;
-        $totalMinutes = round((clone $statsQuery)->where('disposition', 'ANSWERED')->sum('duration') / 60, 1);
+        $totalSeconds = (int) (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('billsec');
+        $totalMinutes = round($totalSeconds / 60, 1);
+        // ACD = exact talk seconds / finished answered calls (never from rounded minutes).
+        $acd = $answeredCalls > 0 ? (int) round($totalSeconds / $answeredCalls) : 0;
 
         $trunks = Trunk::whereIn('direction', ['incoming', 'both'])->orderBy('name')->get();
         $resellers = User::where('role', 'reseller')->orderBy('name')->get(['id', 'name', 'email']);
@@ -388,6 +391,7 @@ class OperationalReportController extends Controller
             'totalCalls',
             'answeredCalls',
             'asr',
+            'acd',
             'totalMinutes',
             'trunks',
             'resellers',
@@ -450,7 +454,7 @@ class OperationalReportController extends Controller
             $sheet->setCellValue("E{$row}", $r->sipAccount?->username ?? '');
             $sheet->setCellValue("F{$row}", $r->call_start?->format('Y-m-d H:i:s'));
             $sheet->setCellValue("G{$row}", $r->call_end?->format('Y-m-d H:i:s') ?? '');
-            $sheet->setCellValue("H{$row}", $r->duration > 0 ? gmdate('H:i:s', $r->duration) : '');
+            $sheet->setCellValue("H{$row}", $r->billsec > 0 ? gmdate('H:i:s', $r->billsec) : '');
             $sheet->setCellValue("I{$row}", $r->billable_duration > 0 ? gmdate('H:i:s', $r->billable_duration) : '');
             $sheet->setCellValue("J{$row}", $r->incomingTrunk?->name ?? '');
             $sheet->setCellValue("K{$row}", $r->incomingTrunk?->host ?? '');
@@ -594,7 +598,10 @@ class OperationalReportController extends Controller
         // keeps live calls out of the answered count and ACD until they hang up.
         $answeredCalls = (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
         $asr = $totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 1) : 0;
-        $totalMinutes = round((clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('duration') / 60, 1);
+        $totalSeconds = (int) (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('billsec');
+        $totalMinutes = round($totalSeconds / 60, 1);
+        // ACD = exact talk seconds / finished answered calls (never from rounded minutes).
+        $acd = $answeredCalls > 0 ? (int) round($totalSeconds / $answeredCalls) : 0;
         $trunks = Trunk::whereIn('direction', ['outgoing', 'both'])->orderBy('name')->get();
         $resellers = \App\Models\User::where('role', 'reseller')->orderBy('name')->get(['id', 'name', 'email']);
         $clients = \App\Models\User::where('role', 'client')->orderBy('name')->get(['id', 'name', 'email']);
@@ -604,6 +611,7 @@ class OperationalReportController extends Controller
             'totalCalls',
             'answeredCalls',
             'asr',
+            'acd',
             'totalMinutes',
             'trunks',
             'resellers',
@@ -796,7 +804,7 @@ class OperationalReportController extends Controller
             $sheet->setCellValue("F{$row}", $r->callee);
             $sheet->setCellValue("G{$row}", $r->call_start?->format('Y-m-d H:i:s'));
             $sheet->setCellValue("H{$row}", $r->call_end?->format('Y-m-d H:i:s') ?? '');
-            $sheet->setCellValue("I{$row}", $r->duration > 0 ? gmdate('H:i:s', $r->duration) : '');
+            $sheet->setCellValue("I{$row}", $r->billsec > 0 ? gmdate('H:i:s', $r->billsec) : '');
             $sheet->setCellValue("J{$row}", $r->billable_duration > 0 ? gmdate('H:i:s', $r->billable_duration) : '');
             $sheet->setCellValue("K{$row}", $r->outgoingTrunk?->name ?? '');
             $sheet->setCellValue("L{$row}", $r->outgoingTrunk?->host ?? '');
@@ -877,13 +885,16 @@ class OperationalReportController extends Controller
         $totalCalls = (clone $statsQuery)->count();
         $answeredCalls = (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
         $asr = $totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 1) : 0;
-        $totalMinutes = round((clone $statsQuery)->where('disposition', 'ANSWERED')->sum('duration') / 60, 1);
+        $totalSeconds = (int) (clone $statsQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('billsec');
+        $totalMinutes = round($totalSeconds / 60, 1);
+        // ACD = exact talk seconds / finished answered calls (never from rounded minutes).
+        $acd = $answeredCalls > 0 ? (int) round($totalSeconds / $answeredCalls) : 0;
 
         $incomingTrunks = Trunk::whereIn('direction', ['incoming', 'both'])->orderBy('name')->get();
         $outgoingTrunks = Trunk::whereIn('direction', ['outgoing', 'both'])->orderBy('name')->get();
 
         return view('admin.operational-reports.transit', compact(
-            'calls', 'totalCalls', 'answeredCalls', 'asr', 'totalMinutes',
+            'calls', 'totalCalls', 'answeredCalls', 'asr', 'acd', 'totalMinutes',
             'incomingTrunks', 'outgoingTrunks'
         ));
     }
@@ -956,7 +967,7 @@ class OperationalReportController extends Controller
         $statsRow = $statsQuery->selectRaw('
             COUNT(*) as total_calls,
             SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
-            COALESCE(SUM(duration), 0) as total_duration,
+            COALESCE(SUM(billsec), 0) as total_duration,
             COALESCE(SUM(billsec), 0) as total_billsec
         ')->first();
 
@@ -971,113 +982,6 @@ class OperationalReportController extends Controller
 
         return view('admin.operational-reports.p2p', compact(
             'records', 'stats', 'users', 'dateFrom', 'dateTo'
-        ));
-    }
-
-    /**
-     * Summary Calls - Combined Inbound & Outbound
-     */
-    public function summaryCalls(Request $request)
-    {
-        // Date range filter
-        $dateFrom = $request->filled('date_from') ? $request->date_from : now()->startOfDay()->format('Y-m-d');
-        $dateTo = $request->filled('date_to') ? $request->date_to : now()->format('Y-m-d');
-
-        // Base query for stats
-        $baseQuery = CallRecord::where('call_start', '>=', $dateFrom)
-            ->where('call_start', '<=', $dateTo . ' 23:59:59');
-
-        // Overall Stats — answered = completed answered calls only (exclude
-        // duration=0 in-progress placeholders); ACD from exact billsec so it
-        // doesn't drift from the rounded minutes value.
-        $totalCalls = (clone $baseQuery)->count();
-        $answeredCalls = (clone $baseQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
-        $asr = $totalCalls > 0 ? round(($answeredCalls / $totalCalls) * 100, 1) : 0;
-        $totalBillsec = (int) (clone $baseQuery)->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('duration');
-        $totalMinutes = round($totalBillsec / 60, 1);
-        $acd = $answeredCalls > 0 ? (int) round($totalBillsec / $answeredCalls) : 0;
-
-        // Inbound Stats
-        $inboundTotal = (clone $baseQuery)->where('call_flow', 'trunk_to_sip')->count();
-        $inboundAnswered = (clone $baseQuery)->where('call_flow', 'trunk_to_sip')->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
-        $inboundAsr = $inboundTotal > 0 ? round(($inboundAnswered / $inboundTotal) * 100, 1) : 0;
-        $inboundBillsec = (int) (clone $baseQuery)->where('call_flow', 'trunk_to_sip')->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('duration');
-        $inboundMinutes = round($inboundBillsec / 60, 1);
-        $inboundAcd = $inboundAnswered > 0 ? (int) round($inboundBillsec / $inboundAnswered) : 0;
-
-        // Outbound Stats
-        $outboundTotal = (clone $baseQuery)->where('call_flow', 'sip_to_trunk')->count();
-        $outboundAnswered = (clone $baseQuery)->where('call_flow', 'sip_to_trunk')->where('disposition', 'ANSWERED')->where('duration', '>', 0)->count();
-        $outboundAsr = $outboundTotal > 0 ? round(($outboundAnswered / $outboundTotal) * 100, 1) : 0;
-        $outboundBillsec = (int) (clone $baseQuery)->where('call_flow', 'sip_to_trunk')->where('disposition', 'ANSWERED')->where('duration', '>', 0)->sum('duration');
-        $outboundMinutes = round($outboundBillsec / 60, 1);
-        $outboundAcd = $outboundAnswered > 0 ? (int) round($outboundBillsec / $outboundAnswered) : 0;
-        // Disposition breakdown
-        $dispositions = (clone $baseQuery)
-            ->selectRaw('disposition, COUNT(*) as count')
-            ->groupBy('disposition')
-            ->orderByDesc('count')
-            ->get()
-            ->pluck('count', 'disposition')
-            ->toArray();
-
-        // Hourly distribution for chart
-        $hourlyStats = (clone $baseQuery)
-            ->selectRaw('HOUR(call_start) as hour, call_flow, COUNT(*) as count')
-            ->groupBy('hour', 'call_flow')
-            ->orderBy('hour')
-            ->get();
-
-        // Top SIP accounts
-        $topSipAccounts = (clone $baseQuery)
-            ->whereNotNull('sip_account_id')
-            ->selectRaw('sip_account_id, COUNT(*) as call_count, SUM(billsec) as duration')
-            ->groupBy('sip_account_id')
-            ->orderByDesc('call_count')
-            ->limit(10)
-            ->with('sipAccount')
-            ->get();
-
-        // Top trunks
-        $topTrunks = (clone $baseQuery)
-            ->selectRaw('
-                COALESCE(outgoing_trunk_id, incoming_trunk_id) as trunk_id,
-                call_flow,
-                COUNT(*) as call_count,
-                SUM(billsec) as duration
-            ')
-            ->groupBy('trunk_id', 'call_flow')
-            ->orderByDesc('call_count')
-            ->limit(10)
-            ->get()
-            ->map(function ($item) {
-                $item->trunk = Trunk::find($item->trunk_id);
-                return $item;
-            })
-            ->filter(fn($item) => $item->trunk !== null);
-
-        return view('admin.operational-reports.summary', compact(
-            'dateFrom',
-            'dateTo',
-            'totalCalls',
-            'answeredCalls',
-            'asr',
-            'totalMinutes',
-            'acd',
-            'inboundTotal',
-            'inboundAnswered',
-            'inboundAsr',
-            'inboundMinutes',
-            'inboundAcd',
-            'outboundTotal',
-            'outboundAnswered',
-            'outboundAsr',
-            'outboundMinutes',
-            'outboundAcd',
-            'dispositions',
-            'hourlyStats',
-            'topSipAccounts',
-            'topTrunks'
         ));
     }
 
@@ -1148,7 +1052,7 @@ class OperationalReportController extends Controller
                     COUNT(*) as total_calls,
                     SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                     SUM(disposition != "ANSWERED") as failed_calls,
-                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
                 ')
                 ->groupBy('date')
                 ->orderBy('date')
@@ -1260,7 +1164,7 @@ class OperationalReportController extends Controller
                     COUNT(*) as total_calls,
                     SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                     SUM(disposition != "ANSWERED") as failed_calls,
-                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
                 ')
                 ->groupByRaw('YEAR(call_start), MONTH(call_start)')
                 ->orderByRaw('YEAR(call_start), MONTH(call_start)')
@@ -1388,7 +1292,7 @@ class OperationalReportController extends Controller
                     COUNT(*) as total_calls,
                     SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                     SUM(disposition != "ANSWERED") as failed_calls,
-                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                    COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
                 ')
                 ->groupByRaw('HOUR(call_start)')
                 ->orderByRaw('HOUR(call_start)')
@@ -1485,7 +1389,7 @@ class OperationalReportController extends Controller
                 COUNT(*) as total_calls,
                 SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                 SUM(disposition != "ANSWERED") as failed_calls,
-                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
             ')
             ->groupBy('date')
             ->orderBy('date')
@@ -1577,7 +1481,7 @@ class OperationalReportController extends Controller
                 COUNT(*) as total_calls,
                 SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                 SUM(disposition != "ANSWERED") as failed_calls,
-                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
             ')
             ->groupByRaw('YEAR(call_start), MONTH(call_start)')
             ->orderByRaw('YEAR(call_start), MONTH(call_start)')
@@ -1672,7 +1576,7 @@ class OperationalReportController extends Controller
                 COUNT(*) as total_calls,
                 SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
                 SUM(disposition != "ANSWERED") as failed_calls,
-                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN duration ELSE 0 END), 0) as total_billsec
+                COALESCE(SUM(CASE WHEN disposition = "ANSWERED" THEN billsec ELSE 0 END), 0) as total_billsec
             ')
             ->groupByRaw('HOUR(call_start)')
             ->orderByRaw('HOUR(call_start)')

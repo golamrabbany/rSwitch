@@ -101,7 +101,7 @@ class CdrController extends Controller
             fputcsv($handle, [
                 'UUID', 'Date/Time', 'Caller', 'Callee', 'Caller ID',
                 'Call Flow', 'Disposition', 'Status',
-                'Duration (s)', 'Billsec (s)', 'Billable (s)',
+                'Ring + Talk (s)', 'Talk (s)', 'Billable (s)',
                 'Rate/Min', 'Connection Fee', 'Total Cost',
                 'Destination', 'Matched Prefix',
                 'User', 'SIP Account',
@@ -267,8 +267,8 @@ class CdrController extends Controller
 
         $row = $statsQuery->selectRaw('
             COUNT(*) as total_calls,
-            SUM(disposition = "ANSWERED") as answered_calls,
-            COALESCE(SUM(duration), 0) as total_duration,
+            SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
+            COALESCE(SUM(billsec), 0) as total_duration,
             COALESCE(SUM(billable_duration), 0) as total_billable,
             COALESCE(SUM(total_cost), 0) as total_cost
         ')->first();

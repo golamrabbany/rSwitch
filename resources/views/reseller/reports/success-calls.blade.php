@@ -24,7 +24,7 @@
         </div>
         <div class="stat-card">
             <div class="stat-icon bg-blue-100"><svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div>
-            <div class="stat-content"><p class="stat-value">{{ number_format($stats['duration'] / 60, 0) }}</p><p class="stat-label">Minutes</p></div>
+            <div class="stat-content"><p class="stat-value">{{ number_format($stats['billsec'] / 60, 0) }}</p><p class="stat-label">Minutes</p></div>
         </div>
         <div class="stat-card">
             <div class="stat-icon bg-purple-100"><svg class="w-6 h-6 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V7m0 1v8m0 0v1"/></svg></div>
@@ -32,7 +32,7 @@
         </div>
         <div class="stat-card">
             <div class="stat-icon bg-gray-100"><svg class="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5"/></svg></div>
-            <div class="stat-content"><p class="stat-value">{{ $stats['total'] > 0 ? number_format($stats['duration'] / $stats['total']) : 0 }}s</p><p class="stat-label">Avg Duration</p></div>
+            <div class="stat-content"><p class="stat-value">{{ number_format($stats['acd']) }}s</p><p class="stat-label">Avg Duration</p></div>
         </div>
     </div>
 

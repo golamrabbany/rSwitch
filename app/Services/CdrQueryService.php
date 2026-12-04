@@ -110,8 +110,8 @@ class CdrQueryService
 
         $result = $query->selectRaw('
             COUNT(*) as total_calls,
-            SUM(CASE WHEN disposition = "ANSWERED" THEN 1 ELSE 0 END) as answered_calls,
-            SUM(duration) as total_duration,
+            SUM(CASE WHEN disposition = "ANSWERED" AND duration > 0 THEN 1 ELSE 0 END) as answered_calls,
+            SUM(billsec) as total_duration,
             SUM(billsec) as total_billsec,
             SUM(cost) as total_cost,
             SUM(sell_cost) as total_revenue

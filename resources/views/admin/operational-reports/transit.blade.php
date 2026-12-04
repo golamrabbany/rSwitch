@@ -3,8 +3,7 @@
 
     @php
         $answeredCount = $answeredCalls ?? 0;
-        $totalDuration = $totalMinutes * 60;
-        $acdSeconds = ($answeredCount > 0) ? round($totalDuration / $answeredCount) : 0;
+        $acdSeconds = (int) ($acd ?? 0);
         $acdMin = intdiv($acdSeconds, 60); $acdSec = $acdSeconds % 60;
     @endphp
 
@@ -168,8 +167,8 @@
                                 <span class="block text-xs text-gray-400">{{ $call->call_start->format('H:i:s') }}</span>
                             </td>
                             <td class="px-3 py-2">
-                                @if($call->duration > 0)
-                                    <span class="font-medium text-gray-900">{{ gmdate('H:i:s', $call->duration) }}</span>
+                                @if($call->billsec > 0)
+                                    <span class="font-medium text-gray-900">{{ gmdate('H:i:s', $call->billsec) }}</span>
                                 @else
                                     <span class="text-gray-400">-</span>
                                 @endif

@@ -51,7 +51,7 @@ class ExportCdrJob implements ShouldQueue
         // CSV header
         fputcsv($handle, [
             'UUID', 'Call Start', 'Call End', 'Caller', 'Callee', 'Destination',
-            'Duration', 'Billsec', 'Billable Duration', 'Disposition',
+            'Ring + Talk', 'Talk', 'Billable Duration', 'Disposition',
             'Rate/Min', 'Total Cost', 'Reseller Cost',
             'User', 'Reseller', 'Trunk', 'Call Flow', 'Status',
         ]);

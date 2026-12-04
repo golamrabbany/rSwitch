@@ -78,8 +78,8 @@
                     <div class="px-4 py-3 sm:grid sm:grid-cols-3 sm:gap-4">
                         <dt class="text-sm font-medium text-gray-500">Duration</dt>
                         <dd class="mt-1 text-sm text-gray-900 sm:col-span-2 sm:mt-0">
-                            {{ sprintf('%d:%02d', intdiv($record->duration, 60), $record->duration % 60) }}
-                            <span class="text-gray-500">({{ $record->duration }}s)</span>
+                            {{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}
+                            <span class="text-gray-500">({{ $record->billsec }}s)</span>
                         </dd>
                     </div>
                     <div class="px-4 py-3 sm:grid sm:grid-cols-3 sm:gap-4">

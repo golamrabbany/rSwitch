@@ -36,7 +36,7 @@
                     </div>
                     <div class="flex justify-between">
                         <dt class="text-sm text-gray-500">Duration</dt>
-                        <dd class="font-medium">{{ gmdate('H:i:s', $call->duration ?? 0) }}</dd>
+                        <dd class="font-medium">{{ gmdate('H:i:s', $call->billsec ?? 0) }}</dd>
                     </div>
                     <div class="flex justify-between">
                         <dt class="text-sm text-gray-500">Disposition</dt>

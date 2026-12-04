@@ -101,7 +101,7 @@ class CdrController extends Controller
             $sheet->setCellValue("B{$row}", $r->caller);
             $sheet->setCellValue("C{$row}", $r->callee);
             $sheet->setCellValue("D{$row}", $r->destination ?: '');
-            $sheet->setCellValue("E{$row}", sprintf('%d:%02d', intdiv($r->duration, 60), $r->duration % 60));
+            $sheet->setCellValue("E{$row}", sprintf('%d:%02d', intdiv($r->billsec, 60), $r->billsec % 60));
             $sheet->setCellValue("F{$row}", sprintf('%d:%02d', intdiv($r->billable_duration, 60), $r->billable_duration % 60));
             $sheet->setCellValue("G{$row}", (float) $r->rate_per_minute);
             $sheet->setCellValue("H{$row}", (float) $r->total_cost);
@@ -195,8 +195,8 @@ class CdrController extends Controller
 
         $row = $statsQuery->selectRaw('
             COUNT(*) as total_calls,
-            SUM(disposition = "ANSWERED") as answered_calls,
-            COALESCE(SUM(duration), 0) as total_duration,
+            SUM(disposition = "ANSWERED" AND duration > 0) as answered_calls,
+            COALESCE(SUM(billsec), 0) as total_duration,
             COALESCE(SUM(billable_duration), 0) as total_billable,
             COALESCE(SUM(total_cost), 0) as total_cost
         ')->first();

@@ -429,6 +429,7 @@ class ReportController extends Controller
 
         $row = $query->selectRaw('
             COUNT(*) as total,
+            SUM(disposition = "ANSWERED" AND duration > 0) as answered,
             COALESCE(SUM(duration), 0) as duration,
             COALESCE(SUM(billsec), 0) as billsec,
             COALESCE(SUM(total_cost), 0) as cost
@@ -436,6 +437,9 @@ class ReportController extends Controller
 
         return [
             'total' => $row->total ?? 0,
+            'answered' => (int) ($row->answered ?? 0),
+            // ACD = exact talk seconds / finished answered calls
+            'acd' => ($row->answered ?? 0) > 0 ? (int) round($row->billsec / $row->answered) : 0,
             'duration' => $row->duration ?? 0,
             'billsec' => $row->billsec ?? 0,
             'cost' => $row->cost ?? 0,

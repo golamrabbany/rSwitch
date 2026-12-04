@@ -22,7 +22,7 @@
         </div>
         <div class="bg-white rounded-xl border border-gray-200 p-4">
             <p class="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Duration</p>
-            <p class="text-2xl font-bold text-gray-900">{{ sprintf('%d:%02d', intdiv($stats['duration'], 3600), intdiv($stats['duration'] % 3600, 60)) }}</p>
+            <p class="text-2xl font-bold text-gray-900">{{ sprintf('%d:%02d', intdiv($stats['billsec'], 3600), intdiv($stats['billsec'] % 3600, 60)) }}</p>
         </div>
         <div class="bg-white rounded-xl border border-gray-200 p-4">
             <p class="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Billable</p>

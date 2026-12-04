@@ -106,6 +106,14 @@ class OperationalDashboardTest extends TestCase
             ->assertSee('/ws/live-calls', false);
     }
 
+    public function test_the_call_summary_page_is_removed(): void
+    {
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('admin.operational-reports.summary'));
+        $this->actingAs($this->admin)->get('/admin/operational-reports/summary')->assertNotFound();
+        $this->actingAs($this->admin)->get(route('admin.operational-reports.index'))
+            ->assertOk()->assertDontSee('Call Summary');
+    }
+
     public function test_the_cdr_list_narrows_to_one_sip_account(): void
     {
         $a = SipAccount::factory()->create();

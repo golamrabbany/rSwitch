@@ -157,7 +157,6 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin', 'domai
     Route::get('operational-reports/quality', [Admin\OperationalReportController::class, 'qualityReport'])->name('operational-reports.quality');
     Route::get('operational-reports/transit', [Admin\OperationalReportController::class, 'transitCalls'])->name('operational-reports.transit');
     Route::get('operational-reports/p2p', [Admin\OperationalReportController::class, 'p2pCalls'])->name('operational-reports.p2p');
-    Route::get('operational-reports/summary', [Admin\OperationalReportController::class, 'summaryCalls'])->name('operational-reports.summary');
     Route::get('operational-reports/daily', [Admin\OperationalReportController::class, 'dailySummary'])->name('operational-reports.daily');
     Route::get('operational-reports/daily/export', [Admin\OperationalReportController::class, 'exportDailySummary'])->name('operational-reports.daily.export');
     Route::get('operational-reports/monthly', [Admin\OperationalReportController::class, 'monthlySummary'])->name('operational-reports.monthly');

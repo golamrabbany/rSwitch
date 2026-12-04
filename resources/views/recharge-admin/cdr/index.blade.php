@@ -112,7 +112,7 @@
                                     <span class="text-gray-400">-</span>
                                 @endif
                             </td>
-                            <td class="text-sm">{{ gmdate('i:s', $call->duration ?? 0) }}</td>
+                            <td class="text-sm">{{ gmdate('i:s', $call->billsec ?? 0) }}</td>
                             <td>
                                 <span class="badge {{ $call->disposition === 'ANSWERED' ? 'badge-success' : ($call->disposition === 'NO ANSWER' ? 'badge-warning' : 'badge-danger') }}">
                                     {{ $call->disposition }}

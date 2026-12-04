@@ -69,7 +69,7 @@
                     <p class="text-sm font-bold text-gray-900 tabular-nums">{{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}</p>
                 </div>
                 <div class="text-center p-2 rounded-lg bg-gray-50">
-                    <p class="text-xs text-gray-500">Total</p>
+                    <p class="text-xs text-gray-500">Ring + Talk</p>
                     <p class="text-sm font-bold text-gray-900 tabular-nums">{{ sprintf('%d:%02d', intdiv($record->duration, 60), $record->duration % 60) }}</p>
                 </div>
                 <div class="text-center p-2 rounded-lg bg-gray-50">
@@ -155,8 +155,8 @@
                             <span class="detail-value tabular-nums font-semibold">{{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }} <span class="text-gray-400 text-xs">({{ $record->billsec }}s)</span></span>
                         </div>
                         <div class="detail-item">
-                            <span class="detail-label">Total Duration</span>
-                            <span class="detail-value tabular-nums">{{ sprintf('%d:%02d', intdiv($record->duration, 60), $record->duration % 60) }} <span class="text-gray-400 text-xs">({{ $record->duration }}s)</span></span>
+                            <span class="detail-label">Talk Duration</span>
+                            <span class="detail-value tabular-nums">{{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }} <span class="text-gray-400 text-xs">({{ $record->billsec }}s)</span></span>
                         </div>
                         <div class="detail-item">
                             <span class="detail-label">Billable Duration</span>

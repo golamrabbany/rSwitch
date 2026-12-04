@@ -41,7 +41,7 @@
                 <svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             </div>
             <div class="stat-content">
-                <p class="stat-value">{{ sprintf('%d:%02d', intdiv($record->duration, 60), $record->duration % 60) }}</p>
+                <p class="stat-value">{{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}</p>
                 <p class="stat-label">Duration</p>
             </div>
         </div>
@@ -133,8 +133,8 @@
                         </div>
                         <div>
                             <p class="text-xs text-gray-400 uppercase tracking-wide">Duration</p>
-                            <p class="text-sm font-medium text-gray-900 mt-1">{{ sprintf('%d:%02d', intdiv($record->duration, 60), $record->duration % 60) }}</p>
-                            <p class="text-xs text-gray-500">{{ $record->duration }}s</p>
+                            <p class="text-sm font-medium text-gray-900 mt-1">{{ sprintf('%d:%02d', intdiv($record->billsec, 60), $record->billsec % 60) }}</p>
+                            <p class="text-xs text-gray-500">{{ $record->billsec }}s</p>
                         </div>
                         <div>
                             <p class="text-xs text-gray-400 uppercase tracking-wide">Billable</p>

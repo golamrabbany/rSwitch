@@ -274,7 +274,7 @@
                                         <p class="font-mono text-gray-400 truncate" style="max-width:120px;">{{ $call->callee }}</p>
                                     </td>
                                     <td class="px-3 py-1.5 text-right">
-                                        <span class="font-mono text-gray-700 tabular-nums">{{ sprintf('%d:%02d', intdiv($call->duration, 60), $call->duration % 60) }}</span>
+                                        <span class="font-mono text-gray-700 tabular-nums">{{ sprintf('%d:%02d', intdiv($call->billsec, 60), $call->billsec % 60) }}</span>
                                     </td>
                                     <td class="px-3 py-1.5 text-right">
                                         <span class="font-mono text-gray-700 tabular-nums">{{ format_currency($call->total_cost ?? 0, 2) }}</span>

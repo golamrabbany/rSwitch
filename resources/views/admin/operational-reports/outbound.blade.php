@@ -3,8 +3,7 @@
 
     @php
         $answeredCount = $answeredCalls ?? 0;
-        $totalDuration = $totalMinutes * 60;
-        $acdSeconds = ($answeredCount > 0) ? round($totalDuration / $answeredCount) : 0;
+        $acdSeconds = (int) ($acd ?? 0);
         $acdMin = intdiv($acdSeconds, 60); $acdSec = $acdSeconds % 60;
     @endphp
 
