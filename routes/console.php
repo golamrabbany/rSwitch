@@ -31,6 +31,14 @@ Schedule::command('cdr:aggregate')
     ->withoutOverlapping()
     ->runInBackground();
 
+// The 5-minute run only covers "today", so calls started after its last run
+// before midnight, or still talking at midnight, never reached yesterday's
+// summary (2 Dec: 357 calls short). Finalise yesterday once they have ended.
+Schedule::command('cdr:aggregate', ['--date' => now()->subDay()->toDateString()])
+    ->dailyAt('00:30')
+    ->name('cdr-aggregate-yesterday')
+    ->withoutOverlapping();
+
 // Health check disabled — causes trunk auto-disable issues
 // Trunk providers that don't respond to OPTIONS get flagged as 'down'
 // which blocks call routing. Manual trunk management is more reliable.
