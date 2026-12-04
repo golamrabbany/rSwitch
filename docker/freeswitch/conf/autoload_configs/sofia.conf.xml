@@ -2,6 +2,12 @@
   <global_settings>
     <param name="log-level" value="0"/>
     <param name="debug-presence" value="0"/>
+    <!-- RG has two default routes (public eno1, carrier eno2), so the IP
+         FreeSWITCH detects flips every minute. With auto-restart on, each flip
+         restarted the SIP profiles and cut every live call (4 Dec 2026: 15+
+         times, 471 calls, MANAGER_REQUEST). Profiles bind fixed IPs from
+         FS_INTERNAL_IP / FS_EXTERNAL_IP, so there is nothing to follow. -->
+    <param name="auto-restart" value="false"/>
   </global_settings>
   <profiles>
     <X-PRE-PROCESS cmd="include" data="../sip_profiles/*.xml"/>
