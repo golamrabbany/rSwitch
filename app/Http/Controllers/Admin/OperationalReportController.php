@@ -257,7 +257,8 @@ class OperationalReportController extends Controller
     public function inboundCalls(Request $request)
     {
         $query = CallRecord::with(['user', 'sipAccount', 'incomingTrunk', 'did'])
-            ->where('call_flow', 'trunk_to_sip');
+            ->where('call_flow', 'trunk_to_sip')
+            ->where('status', '!=', 'in_progress'); // disconnected calls only; live ones are on Active Calls
 
         // Date range filter
         if ($request->filled('date_from')) {
@@ -311,7 +312,7 @@ class OperationalReportController extends Controller
         $calls = $query->orderBy('call_start', 'desc')->paginate(50);
 
         // Stats for the filtered period
-        $statsQuery = CallRecord::where('call_flow', 'trunk_to_sip');
+        $statsQuery = CallRecord::where('call_flow', 'trunk_to_sip')->where('status', '!=', 'in_progress');
         if ($request->filled('date_from')) {
             $statsQuery->where('call_start', '>=', $request->date_from);
         } else {
@@ -345,7 +346,8 @@ class OperationalReportController extends Controller
     public function exportInboundCalls(Request $request)
     {
         $query = CallRecord::with(['user', 'sipAccount', 'incomingTrunk', 'did'])
-            ->where('call_flow', 'trunk_to_sip');
+            ->where('call_flow', 'trunk_to_sip')
+            ->where('status', '!=', 'in_progress'); // disconnected calls only; live ones are on Active Calls
 
         if ($request->filled('date_from')) {
             $query->where('call_start', '>=', $request->date_from);
@@ -428,7 +430,8 @@ class OperationalReportController extends Controller
     public function outboundCalls(Request $request)
     {
         $query = CallRecord::with(['user', 'sipAccount', 'outgoingTrunk'])
-            ->where('call_flow', 'sip_to_trunk');
+            ->where('call_flow', 'sip_to_trunk')
+            ->where('status', '!=', 'in_progress'); // disconnected calls only; live ones are on Active Calls
 
         // Date range filter
         if ($request->filled('date_from')) {
@@ -523,7 +526,7 @@ class OperationalReportController extends Controller
         $calls = $query->orderBy('call_start', 'desc')->paginate(50);
 
         // Stats for the filtered period
-        $statsQuery = CallRecord::where('call_flow', 'sip_to_trunk');
+        $statsQuery = CallRecord::where('call_flow', 'sip_to_trunk')->where('status', '!=', 'in_progress');
         if ($request->filled('date_from')) {
             $statsQuery->where('call_start', '>=', $request->date_from);
         } else {
@@ -672,7 +675,8 @@ class OperationalReportController extends Controller
     public function exportOutboundCalls(Request $request)
     {
         $query = CallRecord::with(['user', 'sipAccount', 'outgoingTrunk'])
-            ->where('call_flow', 'sip_to_trunk');
+            ->where('call_flow', 'sip_to_trunk')
+            ->where('status', '!=', 'in_progress'); // disconnected calls only; live ones are on Active Calls
 
         if ($request->filled('date_from')) {
             $query->where('call_start', '>=', $request->date_from);
