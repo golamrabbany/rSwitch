@@ -17,7 +17,20 @@ set -uo pipefail
 # passwords (DB, ESL, trunks): root-only, never world-readable.
 umask 077
 
-BACKUP_DIR=/var/backups/rswitch
+# Backups live on their own volume when the server has one (RG: LV ubuntu-vg/backup
+# at /backup), so a growing backup set can never fill the disk MySQL and FreeSWITCH
+# run on (21 Jul 2026: a full root disk took the site down). If /backup is listed
+# in fstab but NOT mounted, it is just an empty directory on the root disk: refuse,
+# rather than silently filling / with dumps.
+if mountpoint -q /backup; then
+    BACKUP_DIR=/backup/rswitch
+elif grep -qE '^[^#]*[[:space:]]/backup[[:space:]]' /etc/fstab; then
+    echo "[$(date)] Backup FAILED — /backup is in fstab but not mounted; refusing to write to the root disk" >&2
+    logger -p daemon.err -t rswitch-backup "rSwitch backup FAILED — /backup volume not mounted"
+    exit 1
+else
+    BACKUP_DIR=/var/backups/rswitch
+fi
 DATE=$(date +%Y-%m-%d_%H%M)
 KEEP_DAYS=14
 # Smallest plausible real dump. An empty gzip is ~20 bytes; a schema-only dump
@@ -76,7 +89,9 @@ fi
 # Only prune once we know today's database dump is good, so a run of failures
 # can never age out the last usable backup.
 if [ "$rc" -eq 0 ]; then
-    find "$BACKUP_DIR" -name '*.gz' -mtime +${KEEP_DAYS} -delete
+    # Top level only: /var/backups/rswitch/cdr holds the CDR partition archives
+    # (billing/tasks.py), which may be the only copy of dropped partitions.
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.gz' -mtime +${KEEP_DAYS} -delete
     echo "  Cleaned backups older than ${KEEP_DAYS} days"
 else
     echo "  SKIPPING cleanup — this run failed, retaining all existing backups" >&2
