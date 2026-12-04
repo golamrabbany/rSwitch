@@ -9,6 +9,9 @@
     delaycompress
     notifempty
     create 0640 www-data www-data
+    # storage/logs is group-writable by www-data: without su, logrotate refuses the
+    # whole file as root ("parent directory has insecure permissions").
+    su www-data www-data
     sharedscripts
     postrotate
         supervisorctl restart rswitch-worker:* > /dev/null 2>&1 || true

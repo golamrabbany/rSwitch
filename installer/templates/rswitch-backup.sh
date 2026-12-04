@@ -13,6 +13,9 @@
 # pipefail so a failed mysqldump is not masked by a successful gzip, and
 # VERIFY the artifact rather than trusting the exit code.
 set -uo pipefail
+# The dump holds every account and balance, the env files and FreeSWITCH config hold
+# passwords (DB, ESL, trunks): root-only, never world-readable.
+umask 077
 
 BACKUP_DIR=/var/backups/rswitch
 DATE=$(date +%Y-%m-%d_%H%M)
@@ -22,6 +25,7 @@ KEEP_DAYS=14
 MIN_DB_BYTES=100000
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 rc=0
 
 echo "[$(date)] Starting rSwitch backup..."
