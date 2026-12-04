@@ -35,6 +35,12 @@ for name in rswitch-backup rswitch-monitor rswitch-status rswitch-disk-guard; do
     done
 done
 
+# Security updates must not restart FreeSWITCH (and every other daemon) under traffic.
+if [[ -d /etc/needrestart/conf.d ]]; then
+    install -m 0644 "$TPL/needrestart-rswitch.conf" /etc/needrestart/conf.d/rswitch.conf
+    echo "needrestart: list-only (/etc/needrestart/conf.d/rswitch.conf)"
+fi
+
 sed "s|{{INSTALL_DIR}}|$APP|g" "$TPL/logrotate.conf.template" > /etc/logrotate.d/rswitch
 logrotate -d /etc/logrotate.d/rswitch >/dev/null 2>&1 && echo "logrotate: /etc/logrotate.d/rswitch valid" \
     || { echo "logrotate rejects /etc/logrotate.d/rswitch" >&2; exit 1; }
