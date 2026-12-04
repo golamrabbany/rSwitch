@@ -126,7 +126,32 @@
                     <a href="{{ route('admin.cdr.index') }}" class="btn-clear">Clear</a>
                 @endif
             </div>
+            {{-- Carried over from an Hourly Summary drill-down; not part of the form, so say so and offer the way out. --}}
+            @foreach(array_filter(request()->only(['hour', 'reseller_id', 'sip_account_id'])) as $key => $value)
+                <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+            @endforeach
         </form>
+        @php
+            // Names for the drill-down notice, looked up only inside the viewer's own scope.
+            $viewer = auth()->user();
+            $inScope = fn ($q, string $col) => $viewer->isSuperAdmin() ? $q : $q->whereIn($col, $viewer->descendantIds());
+            $drillReseller = request()->filled('reseller_id') ? $inScope(\App\Models\User::whereKey(request('reseller_id')), 'id')->first() : null;
+            $drillSip = request()->filled('sip_account_id') ? $inScope(\App\Models\SipAccount::whereKey(request('sip_account_id')), 'user_id')->first() : null;
+        @endphp
+        @if(request()->hasAny(['hour', 'reseller_id', 'sip_account_id']) && array_filter(request()->only(['hour', 'reseller_id', 'sip_account_id'])))
+            <div class="mt-2 flex items-center gap-3 text-xs text-gray-500">
+                @if(request()->filled('hour') && $dateFrom->isSameDay($dateTo))
+                    <span>Hour <span class="font-medium text-gray-700 tabular-nums">{{ $dateFrom->format('H:i') }} – {{ $dateTo->copy()->addSecond()->format('H:i') }}</span></span>
+                @endif
+                @if(request()->filled('reseller_id'))
+                    <span>Reseller <span class="font-medium text-gray-700">{{ $drillReseller?->name ?? '#'.request('reseller_id') }}</span></span>
+                @endif
+                @if(request()->filled('sip_account_id'))
+                    <span>SIP account <span class="font-medium text-gray-700">{{ $drillSip?->username ?? '#'.request('sip_account_id') }}</span></span>
+                @endif
+                <a href="{{ route('admin.cdr.index', request()->except(['hour', 'reseller_id', 'sip_account_id', 'page'])) }}" class="text-indigo-600 hover:text-indigo-800">Show all calls in the range</a>
+            </div>
+        @endif
     </div>
 
     <x-cdr-archive-banner />

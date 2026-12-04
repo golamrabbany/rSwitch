@@ -169,13 +169,31 @@ class CdrController extends Controller
             $dateTo = $dateFrom->copy()->addDays($maxDays)->endOfDay();
         }
 
+        // One hour of one day (the Hourly Summary drill-down). Narrowing the range
+        // itself, not adding HOUR(call_start), keeps partition pruning and the index.
+        if ($request->filled('hour') && $dateFrom->isSameDay($dateTo)) {
+            $hour = max(0, min(23, (int) $request->hour));
+            $dateFrom = $dateFrom->copy()->setTime($hour, 0, 0);
+            $dateTo = $dateFrom->copy()->setTime($hour, 59, 59);
+        }
+
         return [$dateFrom, $dateTo];
     }
 
     private function applyFilters($query, Request $request): void
     {
+        // A reseller's calls are its clients' calls (and its own).
+        if ($request->filled('reseller_id')) {
+            $reseller = User::where('role', 'reseller')->find($request->reseller_id);
+            $query->whereIn('user_id', $reseller ? $reseller->descendantIds() : [0]);
+        }
+
         if ($request->filled('user_id')) {
             $query->where('user_id', $request->user_id);
+        }
+
+        if ($request->filled('sip_account_id')) {
+            $query->where('sip_account_id', $request->sip_account_id);
         }
 
         if ($request->filled('disposition')) {
@@ -217,7 +235,10 @@ class CdrController extends Controller
             && !$request->filled('trunk_id')
             && !$request->filled('call_flow')
             && !$request->filled('disposition')
-            && !$request->filled('status');
+            && !$request->filled('status')
+            && !$request->filled('hour')
+            && !$request->filled('reseller_id')
+            && !$request->filled('sip_account_id');
 
         if ($canUseSummary) {
             $summaryQuery = DB::table('cdr_summary_daily')
