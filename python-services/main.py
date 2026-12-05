@@ -508,6 +508,7 @@ async def freeswitch_xml(request: Request):
         status, body = handle_xml_request(
             form, request.headers.get("authorization", ""), session,
             settings.fs_xml_secret, settings.fs_domain,
+            redis_client=get_redis(),
         )
     finally:
         session.close()

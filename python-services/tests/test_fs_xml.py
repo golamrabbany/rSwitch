@@ -224,3 +224,83 @@ def test_domain_tells_freeswitch_how_to_reach_a_registered_user():
           for p in domain.getElementsByTagName("param") if p.parentNode.parentNode is domain}
     assert dp["dial-string"] == ("{presence_id=${dialed_user}@${dialed_domain}}"
                                  "${sofia_contact(${dialed_user}@${dialed_domain})}")
+
+
+# ── WebRTC listen users ──────────────────────────────────────────────────────
+import json as _json
+
+from monitoring.webrtc_listen import KEY_PREFIX
+
+
+class _FakeRedis:
+    def __init__(self):
+        self.store = {}
+        self.calls = []
+
+    def getdel(self, k):
+        self.calls.append(k)
+        return self.store.pop(k, None)
+
+
+class _ExplodingSession:
+    def execute(self, *a, **k):
+        raise AssertionError("DB must not be queried")
+
+
+WL_USER = "wl-0123456789abcdef"
+
+
+def _wl_redis(password="pw", uuid="uuid-1"):
+    r = _FakeRedis()
+    r.store[KEY_PREFIX + WL_USER] = _json.dumps(
+        {"password": password, "target_uuid": uuid, "admin_id": 7, "linked_id": "L1"})
+    return r
+
+
+def _wl_request(r, profile):
+    return handle_xml_request({"section": "directory", "user": WL_USER, "sip_profile": profile},
+                              basic("right"), _ExplodingSession(), "right", "rswitch.local", redis_client=r)
+
+
+def test_wl_user_served_on_webrtc_profile():
+    status, body = _wl_request(_wl_redis(), "webrtc")
+    assert status == 200
+    doc = parse(body)
+    assert params(doc)["password"] == "pw"
+    v = variables(doc)
+    assert v["listen_target_uuid"] == "uuid-1"
+    assert v["listen_admin_id"] == "7"
+    assert v["listen_linked_id"] == "L1"
+    assert v["listen_user"] == WL_USER
+    assert v["user_context"] == "webrtc-listen"
+
+
+def test_wl_user_refused_on_internal_profile():
+    r = _wl_redis()
+    assert _wl_request(r, "internal")[1] == NOT_FOUND
+    assert r.calls == []          # credential not consumed
+    assert _wl_request(r, "webrtc")[1] != NOT_FOUND
+
+
+def test_wl_user_single_use():
+    r = _wl_redis()
+    assert _wl_request(r, "webrtc")[1] != NOT_FOUND
+    assert _wl_request(r, "webrtc")[1] == NOT_FOUND
+
+
+def test_sip_account_refused_on_webrtc_profile():
+    status, body = handle_xml_request({"section": "directory", "user": "1001", "sip_profile": "webrtc"},
+                                      basic("right"), _ExplodingSession(), "right", "rswitch.local",
+                                      redis_client=_FakeRedis())
+    assert body == NOT_FOUND
+
+
+def test_wl_user_without_redis_not_found():
+    assert _wl_request(None, "webrtc")[1] == NOT_FOUND
+
+
+def test_wl_password_is_xml_escaped():
+    status, body = _wl_request(_wl_redis(password='a"<&b', uuid='u"<x'), "webrtc")
+    doc = parse(body)   # would raise if unescaped
+    assert params(doc)["password"] == 'a"<&b'
+    assert variables(doc)["listen_target_uuid"] == 'u"<x'

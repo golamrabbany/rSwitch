@@ -169,19 +169,47 @@ def _authorized(auth_header: str, secret: str) -> bool:
     return user == "freeswitch" and hmac.compare_digest(given.encode(), secret.encode())
 
 
+def render_listen_user(user: str, record: dict, domain: str) -> str:
+    """Directory answer for a one-time WebRTC listen user (context webrtc-listen)."""
+    variables = [
+        _variable("user_context", "webrtc-listen"),
+        _variable("listen_target_uuid", str(record.get("target_uuid", ""))),
+        _variable("listen_admin_id", str(record.get("admin_id", ""))),
+        _variable("listen_linked_id", str(record.get("linked_id", ""))),
+        _variable("listen_user", user),
+    ]
+    return _directory(domain, (
+        f"<user id={quoteattr(user)} cacheable=\"0\">"
+        f"<params>{_param('password', str(record.get('password', '')))}</params>"
+        f"<variables>{''.join(variables)}</variables></user>"))
+
+
 def handle_xml_request(form: dict, auth_header: str, session, secret: str,
-                       domain: str) -> tuple[int, str]:
+                       domain: str, redis_client=None) -> tuple[int, str]:
     """(HTTP status, body) for one mod_xml_curl request."""
     if not _authorized(auth_header, secret):
         return 401, ""
 
     section = form.get("section", "")
     if section == "directory":
+        profile = form.get("sip_profile")
+        username = form.get("user", "")
+        if profile == "webrtc" or username.startswith("wl-"):
+            # The webrtc profile serves only one-time listen users, never SIP
+            # accounts; a wl- user is never looked up as a SIP account. The
+            # profile is checked first so a wl- user presented elsewhere does
+            # not consume its credential.
+            if profile != "webrtc" or not username.startswith("wl-") or redis_client is None:
+                return 200, NOT_FOUND
+            from monitoring.webrtc_listen import take_credential
+            record = take_credential(redis_client, username)
+            if not record:
+                return 200, NOT_FOUND
+            return 200, render_listen_user(username, record, domain)
         if form.get("purpose") == "network-list":
             rows = [dict(r._mapping) if hasattr(r, "_mapping") else r
                     for r in session.execute(_IP_USERS_SQL).fetchall()]
             return 200, _directory(domain, "".join(_user_xml(r) for r in rows if _servable(r)))
-        username = form.get("user", "")
         if not username:
             return 200, NOT_FOUND
         row: Optional[dict] = session.execute(_USER_SQL, {"username": username}).mappings().first()
