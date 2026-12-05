@@ -68,6 +68,43 @@ server {
         return 403;
     }
 
+    # Live call listening (super admin only): browser WebRTC -> FreeSWITCH's
+    # loopback-only WebSocket (webrtc profile). Every connect is authorised by
+    # Laravel (/listen-sip-auth: 204 super admin + switch on, 401/403 otherwise).
+    # The auth result is deliberately not cached so the switch takes effect at
+    # the next connect.
+    location = /listen-sip {
+        auth_request /internal/listen-sip-auth;
+
+        proxy_pass http://127.0.0.1:5066;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # A listen lasts as long as the call; SIP-over-WS is quiet between
+        # 120 s session-timer refreshes.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /internal/listen-sip-auth {
+        internal;
+
+        fastcgi_pass unix:/var/run/php/php8.3-fpm.sock;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_param REQUEST_URI /listen-sip-auth;
+        fastcgi_param QUERY_STRING "";
+        fastcgi_param REQUEST_METHOD GET;
+        # Auth subrequest carries no body; the client's Cookie and Host headers
+        # are passed through by default.
+        fastcgi_pass_request_body off;
+        fastcgi_param CONTENT_LENGTH "";
+        fastcgi_param CONTENT_TYPE "";
+    }
+
     location /ws/ {
         proxy_pass http://127.0.0.1:8001;
         proxy_http_version 1.1;
