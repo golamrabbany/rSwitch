@@ -24,6 +24,11 @@ app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
+    # Nothing reads task results. With results tracked, every .delay() made the
+    # sender SUBSCRIBE to the result channel on a blocking Redis socket: the engine
+    # sends rate_and_charge per answered call from its one asyncio loop, and at
+    # 20 calls/s that froze every call for ~110 s (SIPp load test, 5 Dec 2026).
+    task_ignore_result=True,
     timezone="UTC",
     enable_utc=True,
 
