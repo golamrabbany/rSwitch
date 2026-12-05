@@ -90,7 +90,8 @@ class LiveListenController extends Controller
         ]);
 
         return response()->json([
-            'ws_url' => ($request->isSecure() ? 'wss://' : 'ws://') . $request->getHttpHost() . '/listen-sip',
+            // url() honours URL::forceScheme('https') (Cloudflare Flexible SSL), unlike isSecure().
+            'ws_url' => preg_replace('#^http#', 'ws', url('/listen-sip')),
             'user' => $cred['user'],
             'password' => $cred['password'],
             'domain' => $cred['domain'],

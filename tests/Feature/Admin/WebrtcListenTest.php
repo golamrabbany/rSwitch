@@ -93,6 +93,40 @@ class WebrtcListenTest extends TestCase
         $this->assertMatchesRegularExpression('#^wss?://[^/]+/listen-sip$#', $r->json('ws_url'));
     }
 
+    public function test_ws_url_is_ws_on_plain_http_and_wss_when_https_is_forced(): void
+    {
+        $this->enable();
+        $this->fakeEngineOk();
+        $sa = $this->user('super_admin');
+
+        $plain = $this->listen($sa)->assertOk()->json('ws_url');
+        $this->assertStringStartsWith('ws://', $plain);
+
+        // AppServiceProvider forces https behind Cloudflare Flexible SSL (isSecure() stays false).
+        \Illuminate\Support\Facades\URL::forceScheme('https');
+        $secure = $this->listen($sa)->assertOk()->json('ws_url');
+        $this->assertStringStartsWith('wss://', $secure);
+        $this->assertStringEndsWith('/listen-sip', $secure);
+    }
+
+    public function test_turning_the_switch_off_takes_effect_immediately(): void
+    {
+        $this->fakeEngineOk();
+        $sa = $this->user('super_admin');
+        $this->enable();
+
+        // Prime the 300 s cache with "on" through both endpoints.
+        $this->listen($sa)->assertOk();
+        $this->actingAs($sa)->get('/listen-sip-auth')->assertNoContent();
+
+        $this->actingAs($sa)->put(route('admin.settings.update'), [
+            'settings' => ['webrtc_listen_enabled' => '0'],
+        ])->assertRedirect();
+
+        $this->listen($sa)->assertStatus(409)->assertJson(['error' => 'disabled']);
+        $this->actingAs($sa)->get('/listen-sip-auth')->assertForbidden();
+    }
+
     public function test_audit_row_has_wl_user_and_never_the_password(): void
     {
         $this->enable();
