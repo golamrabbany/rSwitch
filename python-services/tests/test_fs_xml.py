@@ -257,8 +257,12 @@ def _wl_redis(password="pw", uuid="uuid-1"):
     return r
 
 
-def _wl_request(r, profile):
-    return handle_xml_request({"section": "directory", "user": WL_USER, "sip_profile": profile},
+LISTEN_DOMAIN = "listen.rswitch.local"
+
+
+def _wl_request(r, profile, domain=LISTEN_DOMAIN, user=WL_USER):
+    return handle_xml_request({"section": "directory", "user": user, "sip_profile": profile,
+                               "domain": domain},
                               basic("right"), _ExplodingSession(), "right", "rswitch.local", redis_client=r)
 
 
@@ -273,6 +277,31 @@ def test_wl_user_served_on_webrtc_profile():
     assert v["listen_linked_id"] == "L1"
     assert v["listen_user"] == WL_USER
     assert v["user_context"] == "webrtc-listen"
+    # The user lives in the listen-only domain, never in the phones' domain.
+    assert doc.getElementsByTagName("domain")[0].getAttribute("name") == LISTEN_DOMAIN
+
+
+def test_wl_user_on_phone_domain_not_found_and_not_consumed():
+    """The webrtc profile forces lookups into listen.<domain>; a request for the
+    phones' domain is not one of ours and must not burn the credential."""
+    for domain in ("rswitch.local", "", "listen.other.example"):
+        r = _wl_redis()
+        assert _wl_request(r, "webrtc", domain=domain)[1] == NOT_FOUND
+        assert r.calls == []
+
+
+def test_sip_account_on_listen_domain_not_found_without_db():
+    """FreeSWITCH caches directory users by user@domain, not by profile: a phone
+    account must never exist in the listen domain, whichever profile asks."""
+    for profile in ("webrtc", "internal", None):
+        r = _FakeRedis()
+        assert _wl_request(r, profile, user="1001")[1] == NOT_FOUND
+        assert r.calls == []
+
+
+def test_listen_domain_is_derived_from_the_phone_domain():
+    from monitoring.webrtc_listen import listen_domain
+    assert listen_domain("rswitch.local") == LISTEN_DOMAIN
 
 
 def test_wl_user_refused_on_internal_profile():
@@ -289,7 +318,8 @@ def test_wl_user_single_use():
 
 
 def test_sip_account_refused_on_webrtc_profile():
-    status, body = handle_xml_request({"section": "directory", "user": "1001", "sip_profile": "webrtc"},
+    status, body = handle_xml_request({"section": "directory", "user": "1001", "sip_profile": "webrtc",
+                                       "domain": "rswitch.local"},
                                       basic("right"), _ExplodingSession(), "right", "rswitch.local",
                                       redis_client=_FakeRedis())
     assert body == NOT_FOUND

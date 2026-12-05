@@ -102,7 +102,7 @@ def test_issue_call_ended():
 
 def test_issue_mints_for_caller_leg():
     status, body, r = _issue(make_token(), (SimpleNamespace(unique_id="caller-uuid"), None))
-    assert status == 200 and body["domain"] == "fs.example"
+    assert status == 200 and body["domain"] == "listen.fs.example"
     stored = json.loads(r.store[wl.KEY_PREFIX + body["user"]])
     assert stored["target_uuid"] == "caller-uuid"
     assert stored["admin_id"] == 7 and stored["linked_id"] == "L1"
@@ -122,4 +122,5 @@ def test_http_endpoint(monkeypatch):
     assert c.post("/api/webrtc-listen/credential", json={"token": "bad"}).status_code == 401
     resp = c.post("/api/webrtc-listen/credential", json={"token": make_token(exp=4_000_000_000)})
     assert resp.status_code == 200
+    assert resp.json()["domain"] == "listen.d"
     assert json.loads(r.store[wl.KEY_PREFIX + resp.json()["user"]])["target_uuid"] == "cu"

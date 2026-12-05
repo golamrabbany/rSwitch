@@ -15,6 +15,7 @@ CONF = Path(__file__).resolve().parents[2] / "docker" / "freeswitch" / "conf"
 PROFILE = CONF / "sip_profiles" / "webrtc.xml"
 DIALPLAN = CONF / "dialplan" / "webrtc-listen.xml"
 
+UUID_RE = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 ALLOWED_APPS = {"limit", "set", "answer", "eavesdrop", "hangup"}
 FORBIDDEN = ("sofia/", "gateway", "bridge", "transfer", "execute_extension",
              "originate", "socket", "lua", "javascript", "python", "system")
@@ -56,7 +57,7 @@ def test_listen_extension_is_exactly_the_agreed_sequence():
     assert len(conditions) == 1
     cond = conditions[0]
     assert cond.get("field") == "${listen_target_uuid}"
-    assert cond.get("expression") == "^[0-9a-f-]{36}$"
+    assert cond.get("expression") == UUID_RE
     assert [(a.get("application"), a.get("data")) for a in cond.findall("action")] == [
         ("limit", "hash webrtc_listen global 5 !USER_BUSY"),
         ("set", "eavesdrop_enable_dtmf=false"),
@@ -76,10 +77,12 @@ def test_dtmf_is_disabled_before_eavesdrop_starts():
 
 
 def test_uuid_condition_rejects_non_uuids():
-    expr = "^[0-9a-f-]{36}$"
+    expr = _context().find("extension/condition").get("expression")
     assert re.search(expr, "0f8fad5b-d9cb-469f-a165-70867728950e")
     for bad in ("", "0f8fad5b-d9cb-469f-a165-70867728950", "sofia/gateway/x/1",
-                "0f8fad5b-d9cb-469f-a165-70867728950e,x", "${uuid}"):
+                "0f8fad5b-d9cb-469f-a165-70867728950e,x", "${uuid}",
+                "------------------------------------", "0f8fad5bd9cb-469f-a165-70867728950e-",
+                "0F8FAD5B-D9CB-469F-A165-70867728950E"):
         assert not re.search(expr, bad)
 
 
@@ -122,5 +125,22 @@ def test_profile_context_is_webrtc_listen():
     assert params["ext-rtp-ip"] == "$${internal_sip_ip}"
     # A listener sends no audio; an RTP timeout would hang it up.
     assert params.get("rtp-timeout-sec", "0") == "0"
+    # Session timers instead: a refresh over a dead WebSocket fails and frees the
+    # listener's limit slot.
+    assert params["enable-timer"] == "true"
+    assert params["session-timeout"] == "120"
     # No gateways on this profile.
     assert not list(root.iter("gateway"))
+
+
+def test_profile_authenticates_only_in_the_listen_domain():
+    """FreeSWITCH caches directory users by user@domain, not by profile. The webrtc
+    profile challenges with, and forces every lookup into, listen.<domain>, so a
+    phone account cached from the internal profile can never authenticate here."""
+    sets = dict(p.get("data").split("=", 1) for p in ET.parse(CONF / "vars.xml").getroot()
+                if p.get("cmd") == "set" and "=" in (p.get("data") or ""))
+    assert sets["webrtc_listen_domain"] == "listen.$${domain}"
+    params = _params(PROFILE)
+    assert params["challenge-realm"] == "$${webrtc_listen_domain}"
+    assert params["force-register-domain"] == "$${webrtc_listen_domain}"
+    assert params["force-register-db-domain"] == "$${webrtc_listen_domain}"

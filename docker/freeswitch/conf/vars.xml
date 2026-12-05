@@ -19,6 +19,10 @@
   <!-- WebSocket of the webrtc (live listen) profile. Loopback unless FS_WEBRTC_WS_IP is
        set: in production only nginx /listen-sip may reach it. Local Docker sets 0.0.0.0. -->
   <X-PRE-PROCESS cmd="exec-set" data="webrtc_ws_ip=printenv FS_WEBRTC_WS_IP || echo 127.0.0.1"/>
+  <!-- Directory domain of the one-time listen users (engine: webrtc_listen.listen_domain).
+       Kept apart from the phones' domain because FreeSWITCH caches users by
+       user@domain, not by profile. -->
+  <X-PRE-PROCESS cmd="set" data="webrtc_listen_domain=listen.$${domain}"/>
 
   <X-PRE-PROCESS cmd="set" data="sound_prefix=/usr/share/freeswitch/sounds/rswitch"/>
   <X-PRE-PROCESS cmd="set" data="recordings_dir=/var/spool/rswitch/recording"/>

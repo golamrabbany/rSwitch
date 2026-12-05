@@ -24,7 +24,14 @@
          The browser never registers and must not transfer. -->
     <param name="auth-calls" value="true"/>
     <param name="auth-all-packets" value="false"/>
-    <param name="challenge-realm" value="auto_from"/>
+    <!-- Listen users live only in listen.<domain>. FreeSWITCH caches directory users
+         by user@domain, not by profile: with auto_from, a phone cached by the internal
+         profile (1001@<domain>) would authenticate here from cache and land in its
+         from-internal context. Forcing the lookup domain closes that, whatever realm
+         or From host the client sends. -->
+    <param name="challenge-realm" value="$${webrtc_listen_domain}"/>
+    <param name="force-register-domain" value="$${webrtc_listen_domain}"/>
+    <param name="force-register-db-domain" value="$${webrtc_listen_domain}"/>
     <param name="accept-blind-auth" value="false"/>
     <param name="accept-blind-reg" value="false"/>
     <param name="disable-register" value="true"/>
@@ -54,7 +61,11 @@
          browser leaves. -->
     <param name="rtp-timeout-sec" value="0"/>
     <param name="rtp-hold-timeout-sec" value="0"/>
-    <param name="enable-timer" value="false"/>
+    <!-- Session timers catch a browser that vanished without closing its WebSocket:
+         the refresh fails and the listener is hung up, freeing its limit slot.
+         (Phones run without them; this profile only carries listeners.) -->
+    <param name="enable-timer" value="true"/>
+    <param name="session-timeout" value="120"/>
 
     <param name="dtmf-type" value="rfc2833"/>
     <param name="rfc2833-pt" value="101"/>

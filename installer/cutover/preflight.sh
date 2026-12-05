@@ -30,6 +30,7 @@ else bad "FreeSWITCH $FS_VERSION + ${FS_REQUIRED_MODULES[*]} not built: run fs_b
 echo "2. FreeSWITCH configuration"
 missing=()
 for f in vars.xml sip_profiles/internal.xml sip_profiles/external.xml \
+         sip_profiles/webrtc.xml dialplan/webrtc-listen.xml \
          autoload_configs/xml_curl.conf.xml autoload_configs/event_socket.conf.xml; do
     [[ -f "$FS_CONF_DIR/$f" ]] || missing+=("$f")
 done

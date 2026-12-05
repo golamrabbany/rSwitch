@@ -6,7 +6,7 @@
        eavesdrop_enable_dtmf=false: no keypad switch to whisper or barge. -->
   <context name="webrtc-listen">
     <extension name="listen">
-      <condition field="${listen_target_uuid}" expression="^[0-9a-f-]{36}$">
+      <condition field="${listen_target_uuid}" expression="^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$">
         <action application="limit" data="hash webrtc_listen global 5 !USER_BUSY"/>
         <action application="set" data="eavesdrop_enable_dtmf=false"/>
         <action application="answer"/>

@@ -33,8 +33,12 @@ if inside "$run_install" > /tmp/fs-rehearse-1.log 2>&1; then pass "first install
 
 start_fs='set -a; . /etc/default/rswitch-freeswitch; set +a; FS_INTERNAL_IP=127.0.0.1 FS_EXTERNAL_IP=127.0.0.1 FS_EXTERNAL_PORT=5080 \
   su -s /bin/bash freeswitch -c "/usr/local/freeswitch/bin/freeswitch -nonat -nc -conf /etc/freeswitch -log /var/log/freeswitch -db /var/lib/freeswitch/db -sounds /usr/share/freeswitch/sounds" >/dev/null 2>&1
-  for i in $(seq 1 30); do fs_cli -x "sofia status" 2>/dev/null | grep -c RUNNING | grep -q 2 && exit 0; sleep 1; done; exit 1'
-if inside "$start_fs"; then pass "FreeSWITCH starts, 2 Sofia profiles RUNNING (fs_cli via /etc/fs_cli.conf, non-default ESL password)"; else fail "FreeSWITCH did not come up"; fi
+  for i in $(seq 1 30); do
+    s=$(fs_cli -x "sofia status" 2>/dev/null); n=0
+    for p in internal external webrtc; do echo "$s" | grep -Eq "^ *$p[[:space:]]+profile.*RUNNING" && n=$((n + 1)); done
+    [ "$n" -eq 3 ] && exit 0; sleep 1
+  done; exit 1'
+if inside "$start_fs"; then pass "FreeSWITCH starts, Sofia profiles internal, external and webrtc RUNNING (fs_cli via /etc/fs_cli.conf, non-default ESL password)"; else fail "FreeSWITCH did not come up"; fi
 [ "$(inside 'stat -c "%U %a" /etc/fs_cli.conf')" = "root 600" ] && pass "/etc/fs_cli.conf is root-only" || fail "/etc/fs_cli.conf mode"
 # Laravel (www-data) writes trunk gateways that FreeSWITCH must read, and reads recordings.
 inside 'su -s /bin/sh www-data -c "umask 027; echo \"<include/>\" > /etc/freeswitch/sip_profiles/external/trunk-both-77.xml" \

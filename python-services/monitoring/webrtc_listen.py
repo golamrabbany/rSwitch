@@ -18,6 +18,15 @@ TTL_SECONDS = 60
 _USER_RE = re.compile(r"^wl-[0-9a-f]{16}$")
 
 
+def listen_domain(fs_domain: str) -> str:
+    """The directory domain listen users live in, apart from the phones' domain.
+
+    FreeSWITCH caches directory users by user@domain, not by sofia profile; the
+    webrtc profile forces every lookup into this domain (vars.xml
+    webrtc_listen_domain), so a phone account can never authenticate there."""
+    return "listen." + fs_domain
+
+
 def mint_credential(r, admin_id: int, target_uuid: str, linked_id: str) -> dict:
     user = "wl-" + secrets.token_hex(8)
     password = secrets.token_hex(32)
@@ -58,7 +67,8 @@ def issue_credential(token: str, *, secret: str, now: int, monitor, r, domain: s
     if not legs or legs[0] is None:
         return 404, {"error": "call_ended"}
     cred = mint_credential(r, int(claims["uid"]), legs[0].unique_id, linked_id)
-    return 200, {**cred, "domain": domain}
+    # The browser must use the listen domain in its SIP URI and digest realm.
+    return 200, {**cred, "domain": listen_domain(domain)}
 
 
 def build_audit_params(action: str, admin_id: int, data: dict) -> dict:

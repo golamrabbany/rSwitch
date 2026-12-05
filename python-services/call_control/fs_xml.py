@@ -194,18 +194,23 @@ def handle_xml_request(form: dict, auth_header: str, session, secret: str,
     if section == "directory":
         profile = form.get("sip_profile")
         username = form.get("user", "")
-        if profile == "webrtc" or username.startswith("wl-"):
-            # The webrtc profile serves only one-time listen users, never SIP
-            # accounts; a wl- user is never looked up as a SIP account. The
-            # profile is checked first so a wl- user presented elsewhere does
-            # not consume its credential.
-            if profile != "webrtc" or not username.startswith("wl-") or redis_client is None:
+        from monitoring.webrtc_listen import listen_domain, take_credential
+        wl_domain = listen_domain(domain)
+        if profile == "webrtc" or username.startswith("wl-") or form.get("domain") == wl_domain:
+            # The webrtc profile serves only one-time listen users, in the listen
+            # domain only, never SIP accounts; a wl- user is never looked up as a
+            # SIP account, and the listen domain holds nothing else. FreeSWITCH
+            # caches users by user@domain (not by profile), so the domain check is
+            # what keeps a phone cached from the internal profile out. Profile and
+            # domain are checked first so a wl- user presented elsewhere does not
+            # consume its credential.
+            if (profile != "webrtc" or form.get("domain") != wl_domain
+                    or not username.startswith("wl-") or redis_client is None):
                 return 200, NOT_FOUND
-            from monitoring.webrtc_listen import take_credential
             record = take_credential(redis_client, username)
             if not record:
                 return 200, NOT_FOUND
-            return 200, render_listen_user(username, record, domain)
+            return 200, render_listen_user(username, record, wl_domain)
         if form.get("purpose") == "network-list":
             rows = [dict(r._mapping) if hasattr(r, "_mapping") else r
                     for r in session.execute(_IP_USERS_SQL).fetchall()]
