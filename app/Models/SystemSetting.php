@@ -127,6 +127,8 @@ class SystemSetting extends Model
             ['key' => 'reseller_domain', 'value' => env('RESELLER_DOMAIN', ''), 'type' => 'string', 'group' => 'multi_domain', 'sort_order' => 2, 'label' => 'Reseller Domain', 'description' => 'Subdomain that serves the reseller portal.'],
             ['key' => 'client_domain',   'value' => env('CLIENT_DOMAIN', ''),   'type' => 'string', 'group' => 'multi_domain', 'sort_order' => 3, 'label' => 'Client Domain',   'description' => 'Subdomain that serves the client portal.'],
 
+            ['key' => 'webrtc_listen_enabled', 'value' => '0', 'type' => 'boolean', 'group' => 'listen', 'sort_order' => 1, 'label' => 'WebRTC live listening', 'description' => 'Allow the super admin to listen to live calls from the browser over WebRTC.'],
+
             ['key' => 'cdr_retention_days', 'value' => '365', 'type' => 'integer', 'group' => 'system', 'sort_order' => 1, 'label' => 'CDR Retention (Days)', 'description' => 'Auto-purge call records older than this.'],
             ['key' => 'audit_retention_days', 'value' => '180', 'type' => 'integer', 'group' => 'system', 'sort_order' => 2, 'label' => 'Audit Log Retention (Days)', 'description' => 'Auto-purge audit logs older than this.'],
             ['key' => 'api_rate_limit', 'value' => '60', 'type' => 'integer', 'group' => 'system', 'sort_order' => 3, 'label' => 'API Rate Limit', 'description' => 'Max API requests per minute per user.'],

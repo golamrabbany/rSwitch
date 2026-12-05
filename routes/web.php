@@ -107,7 +107,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:super_admin', 
     // Live call listening — token endpoint
     Route::post('active-calls/listen-token', [Admin\LiveListenController::class, 'token'])
         ->name('active-calls.listen-token');
+    Route::post('active-calls/webrtc-listen', [Admin\LiveListenController::class, 'webrtc'])
+        ->name('active-calls.webrtc-listen');
 });
+
+// nginx auth_request target for the /listen-sip WebSocket proxy (2xx/401/403 only, never a redirect).
+Route::get('listen-sip-auth', \App\Http\Controllers\ListenSipAuthController::class)->name('listen-sip.auth');
 
 // Admin routes (both super_admin and admin) - scoped to assigned resellers for regular admins
 Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin', 'domain:admin'])->group(function () {
