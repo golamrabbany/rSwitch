@@ -239,6 +239,18 @@ update_application() {
             mysql -u root -e "$REG_GRANT_SQL" 2>/dev/null && \
                 log_success "Granted python_svc UPDATE on sip_accounts registration columns" || true
         fi
+
+        # Voice broadcast: the engine updates campaign and number status
+        # (broadcast/tasks.py, call_control/broadcast_handler.py). Without these the
+        # cleanup task fails with MySQL 1142 every few minutes and campaigns never advance.
+        BC_GRANT_SQL="GRANT SELECT, UPDATE ON \`${DB_NAME_U}\`.broadcasts TO 'python_svc'@'localhost'; GRANT SELECT, UPDATE ON \`${DB_NAME_U}\`.broadcast_numbers TO 'python_svc'@'localhost'; FLUSH PRIVILEGES;"
+        if [[ -f /etc/mysql/debian.cnf ]]; then
+            mysql --defaults-file=/etc/mysql/debian.cnf -e "$BC_GRANT_SQL" 2>/dev/null && \
+                log_success "Granted python_svc UPDATE on broadcast tables" || true
+        else
+            mysql -u root -e "$BC_GRANT_SQL" 2>/dev/null && \
+                log_success "Granted python_svc UPDATE on broadcast tables" || true
+        fi
     fi
 
     # Ensure ffmpeg is installed (needed for voice file conversion)

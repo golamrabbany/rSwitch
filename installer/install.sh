@@ -842,6 +842,8 @@ install_python_services() {
         GRANT SELECT, UPDATE ON ${DB_NAME}.users TO 'python_svc'@'localhost';
         GRANT INSERT ON ${DB_NAME}.audit_logs TO 'python_svc'@'localhost';
         GRANT UPDATE (last_registered_at, last_registered_ip) ON ${DB_NAME}.sip_accounts TO 'python_svc'@'localhost';
+        GRANT SELECT, UPDATE ON ${DB_NAME}.broadcasts TO 'python_svc'@'localhost';
+        GRANT SELECT, UPDATE ON ${DB_NAME}.broadcast_numbers TO 'python_svc'@'localhost';
         FLUSH PRIVILEGES;
     " 2>/dev/null || log_warning "Python DB user may already exist"
 

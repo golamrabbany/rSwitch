@@ -38,7 +38,12 @@ KEEP_DAYS=14
 MIN_DB_BYTES=100000
 
 mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
+# 711, not 700: other users may pass through but not list it. Without /backup this is
+# /var/backups/rswitch, whose cdr/ subfolder belongs to the engine (www-data):
+# partition_maintenance archives old CDR partitions there and stops on its first line
+# if it cannot reach it, so no future partitions get created either (5 Dec 2026).
+# The dumps themselves stay root-only: umask 077 makes every file 0600.
+chmod 711 "$BACKUP_DIR"
 rc=0
 
 echo "[$(date)] Starting rSwitch backup..."
