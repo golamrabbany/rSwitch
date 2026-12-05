@@ -200,6 +200,9 @@ services:
             ENGINE_ESL_ADDR: 'python-api:8084'
             FS_INTERNAL_PORT: 5060
             FS_EXTERNAL_PORT: 5080
+            # Local only: the webrtc (live listen) profile's WebSocket. Production
+            # leaves it unset, so it binds 127.0.0.1 behind nginx.
+            FS_WEBRTC_WS_IP: 0.0.0.0
         volumes:
             - './docker/freeswitch/conf:/etc/freeswitch'
             # Laravel's TrunkProvisioningService writes one gateway file per trunk here.

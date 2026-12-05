@@ -16,6 +16,10 @@
   <X-PRE-PROCESS cmd="exec-set" data="external_sip_ip=printenv FS_EXTERNAL_IP"/>
   <X-PRE-PROCESS cmd="exec-set" data="external_sip_port=printenv FS_EXTERNAL_PORT"/>
 
+  <!-- WebSocket of the webrtc (live listen) profile. Loopback unless FS_WEBRTC_WS_IP is
+       set: in production only nginx /listen-sip may reach it. Local Docker sets 0.0.0.0. -->
+  <X-PRE-PROCESS cmd="exec-set" data="webrtc_ws_ip=printenv FS_WEBRTC_WS_IP || echo 127.0.0.1"/>
+
   <X-PRE-PROCESS cmd="set" data="sound_prefix=/usr/share/freeswitch/sounds/rswitch"/>
   <X-PRE-PROCESS cmd="set" data="recordings_dir=/var/spool/rswitch/recording"/>
   <X-PRE-PROCESS cmd="set" data="default_language=en"/>

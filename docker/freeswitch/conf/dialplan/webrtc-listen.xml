@@ -1,0 +1,19 @@
+<include>
+  <!-- Super admin live listening from the browser (sip_profiles/webrtc.xml).
+       The one-time directory user the engine serves carries user_context=webrtc-listen
+       and listen_target_uuid; whatever the browser dials, it can only listen to that
+       call. This context must never gain a way out to a phone, trunk or the engine.
+       eavesdrop_enable_dtmf=false: no keypad switch to whisper or barge. -->
+  <context name="webrtc-listen">
+    <extension name="listen">
+      <condition field="${listen_target_uuid}" expression="^[0-9a-f-]{36}$">
+        <action application="limit" data="hash webrtc_listen global 5 !USER_BUSY"/>
+        <action application="set" data="eavesdrop_enable_dtmf=false"/>
+        <action application="answer"/>
+        <action application="eavesdrop" data="${listen_target_uuid}"/>
+        <action application="hangup"/>
+        <anti-action application="hangup" data="CALL_REJECTED"/>
+      </condition>
+    </extension>
+  </context>
+</include>

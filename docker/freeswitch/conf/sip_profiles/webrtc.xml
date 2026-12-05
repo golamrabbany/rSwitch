@@ -1,0 +1,63 @@
+<!-- Super admin live listening from the browser (JsSIP over WebSocket).
+     Serves only the one-time wl-* listen users the engine mints (fs_xml.py answers
+     sip_profile=webrtc with nothing else), and its only context is webrtc-listen,
+     which can do nothing but eavesdrop.
+     SIP listens on loopback only. The WebSocket binds $${webrtc_ws_ip}: 127.0.0.1
+     unless FS_WEBRTC_WS_IP says otherwise (local Docker only), so in production it is
+     reachable solely through nginx /listen-sip, which also ends TLS. Media is DTLS-SRTP
+     with ICE, on the phone-side IP and the global RTP port range. -->
+<profile name="webrtc">
+  <aliases/>
+  <gateways/>
+  <domains/>
+  <settings>
+    <param name="sip-ip" value="127.0.0.1"/>
+    <param name="sip-port" value="5070"/>
+    <param name="ws-binding" value="$${webrtc_ws_ip}:5066"/>
+    <param name="rtp-ip" value="$${internal_sip_ip}"/>
+    <param name="ext-rtp-ip" value="$${internal_sip_ip}"/>
+    <param name="context" value="webrtc-listen"/>
+    <param name="dialplan" value="XML"/>
+    <param name="user-agent-string" value="rSwitch 2.01"/>
+
+    <!-- Every INVITE is digest-authenticated against the engine's one-time user.
+         The browser never registers and must not transfer. -->
+    <param name="auth-calls" value="true"/>
+    <param name="auth-all-packets" value="false"/>
+    <param name="challenge-realm" value="auto_from"/>
+    <param name="accept-blind-auth" value="false"/>
+    <param name="accept-blind-reg" value="false"/>
+    <param name="disable-register" value="true"/>
+    <param name="disable-transfer" value="true"/>
+    <param name="enable-3pcc" value="false"/>
+    <param name="manage-presence" value="false"/>
+    <param name="nonce-ttl" value="60"/>
+    <!-- Behind nginx every peer is 127.0.0.1: an auth-failure log line would only
+         teach fail2ban to ban loopback. nginx auth_request guards this door. -->
+    <param name="log-auth-failures" value="false"/>
+
+    <!-- Target calls are G.711: answering the browser in G.711 avoids transcoding Opus. -->
+    <param name="inbound-codec-prefs" value="PCMU,PCMA"/>
+    <param name="outbound-codec-prefs" value="PCMU,PCMA"/>
+    <param name="inbound-codec-negotiation" value="generous"/>
+    <param name="inbound-late-negotiation" value="false"/>
+
+    <!-- ICE: take candidates that are public (wan.auto) or on this host's own networks
+         (localnet.auto, for testing on the box/Docker). The browser's connectivity
+         checks latch the media to wherever they really come from. -->
+    <param name="apply-candidate-acl" value="wan.auto"/>
+    <param name="apply-candidate-acl" value="localnet.auto"/>
+    <param name="rtp-autofix-timing" value="true"/>
+
+    <!-- The browser has no microphone and sends no RTP: a media timeout would hang
+         every listener up. The listen ends when the target call ends or the
+         browser leaves. -->
+    <param name="rtp-timeout-sec" value="0"/>
+    <param name="rtp-hold-timeout-sec" value="0"/>
+    <param name="enable-timer" value="false"/>
+
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="rfc2833-pt" value="101"/>
+    <param name="tls" value="false"/>
+  </settings>
+</profile>
