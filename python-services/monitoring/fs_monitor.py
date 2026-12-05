@@ -23,6 +23,7 @@ from typing import Callable, Optional
 
 from call_control.esl_protocol import read_message
 from monitoring.active_calls import ActiveCall
+from monitoring.webrtc_listen import write_audit
 from shared.background import spawn
 from shared.config import get_settings
 
@@ -131,6 +132,7 @@ class FsMonitor:
         self._cli_lookup = cli_lookup or self._redis_cli_owner
         self._registration_writer = registration_writer or self._db_write_registration
         self._trunk_name_lookup = trunk_name_lookup or self._db_trunk_name
+        self._listeners: dict[str, dict] = {}    # WebRTC listener channels (hidden from calls)
         self._legs: dict[str, ActiveCall] = {}   # every leg, by FreeSWITCH Unique-ID
         self._rows: dict[str, ActiveCall] = {}   # one per call, by caller-leg UUID (= linked_id)
         self._registered_contacts: dict[str, dict] = {}
@@ -216,6 +218,9 @@ class FsMonitor:
 
     async def handle_event(self, event: dict) -> None:
         name = event.get("Event-Name", "")
+        if _profile(event.get("Channel-Name", "")) == "webrtc":
+            await self._on_listener_event(name, event)
+            return
         if name == "CHANNEL_CREATE":
             await self._on_create(event)
         elif name == "CHANNEL_ANSWER":
@@ -234,6 +239,35 @@ class FsMonitor:
                 await self._on_unregister(event)
             elif sub == "sofia::gateway_state":
                 self._on_gateway_state(event)
+
+    async def _on_listener_event(self, name: str, e: dict) -> None:
+        """WebRTC listener channels never become calls; they are only audited."""
+        uid = e.get("Unique-ID", "")
+        if name == "CHANNEL_ANSWER":
+            if not uid or uid in self._listeners:
+                return
+            try:
+                admin_id = int(e.get("variable_listen_admin_id", ""))
+            except (TypeError, ValueError):
+                logger.warning("monitor: listener %s answered without a valid admin id", uid)
+                return
+            info = {
+                "admin_id": admin_id,
+                "answered_at": time.time(),
+                "data": {
+                    "wl_user": e.get("variable_listen_user", ""),
+                    "target_uuid": e.get("variable_listen_target_uuid", ""),
+                    "linked_id": e.get("variable_listen_linked_id", ""),
+                },
+            }
+            self._listeners[uid] = info
+            await asyncio.to_thread(write_audit, "call.listen.start", admin_id, dict(info["data"]))
+        elif name == "CHANNEL_HANGUP_COMPLETE":
+            info = self._listeners.pop(uid, None)
+            if info is None:
+                return
+            data = {**info["data"], "duration_seconds": int(time.time() - info["answered_at"])}
+            await asyncio.to_thread(write_audit, "call.listen.stop", info["admin_id"], data)
 
     async def _on_create(self, e: dict) -> None:
         uid = e.get("Unique-ID", "")
@@ -455,7 +489,7 @@ class FsMonitor:
         calls: dict[str, ActiveCall] = {}
         for r in rows:
             uid = r.get("uuid", "")
-            if not uid:
+            if not uid or _profile(r.get("name", "")) == "webrtc":
                 continue
             leg = ActiveCall(uid, r.get("name", ""))
             leg.caller = r.get("cid_num", "")

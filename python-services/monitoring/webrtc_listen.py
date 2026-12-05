@@ -9,6 +9,7 @@ import re
 import secrets
 from typing import Optional
 
+from monitoring.listen_audit import insert_audit_row
 from shared.listen_auth import verify_listen_token
 
 KEY_PREFIX = "rswitch:webrtc_listen:"
@@ -58,3 +59,20 @@ def issue_credential(token: str, *, secret: str, now: int, monitor, r, domain: s
         return 404, {"error": "call_ended"}
     cred = mint_credential(r, int(claims["uid"]), legs[0].unique_id, linked_id)
     return 200, {**cred, "domain": domain}
+
+
+def build_audit_params(action: str, admin_id: int, data: dict) -> dict:
+    return {
+        "user_id": admin_id,
+        "action": action,
+        "auditable_type": "system",
+        "auditable_id": 0,
+        "new_values": json.dumps(data),
+        "ip_address": "0.0.0.0",
+        "user_agent": "rswitch-engine",
+    }
+
+
+def write_audit(action: str, admin_id: int, data: dict) -> None:
+    """Insert a listen audit row (best-effort, synchronous: call via to_thread)."""
+    insert_audit_row(build_audit_params(action, admin_id, data), "webrtc_listen write_audit")

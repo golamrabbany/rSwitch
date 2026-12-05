@@ -20,9 +20,8 @@ def build_listen_stop_params(uid: int, linked_id: str, seconds: int) -> dict:
     }
 
 
-def write_listen_stop(uid: int, linked_id: str, seconds: int):
-    """Insert a call.listen.stop audit row (best-effort)."""
-    params = build_listen_stop_params(uid, linked_id, seconds)
+def insert_audit_row(params: dict, label: str = "audit"):
+    """Insert one audit_logs row from build_*_params output (best-effort)."""
     try:
         from sqlalchemy import text
         from shared.database import get_sync_engine
@@ -42,4 +41,9 @@ def write_listen_stop(uid: int, linked_id: str, seconds: int):
             )
             conn.commit()
     except Exception as e:
-        logger.warning(f"write_listen_stop failed: {e}")
+        logger.warning(f"{label} failed: {e}")
+
+
+def write_listen_stop(uid: int, linked_id: str, seconds: int):
+    """Insert a call.listen.stop audit row (best-effort)."""
+    insert_audit_row(build_listen_stop_params(uid, linked_id, seconds), "write_listen_stop")
