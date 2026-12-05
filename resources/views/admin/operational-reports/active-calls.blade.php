@@ -227,8 +227,16 @@
         </div>
     </div>
 
+    @php
+        // WebRTC listening only when the server switch is on (default off), and
+        // only for the super admin; otherwise the modal uses classic listening.
+        $webrtcListen = auth()->user()->isSuperAdmin()
+            && (bool) \App\Models\SystemSetting::get('webrtc_listen_enabled', false);
+    @endphp
     <script>
         window.IS_SUPER_ADMIN = @json(auth()->user()->isSuperAdmin());
+        window.WEBRTC_LISTEN_ENABLED = @json($webrtcListen);
+        window.WEBRTC_LISTEN_URL = "{{ route('admin.active-calls.webrtc-listen') }}";
         window.LISTEN_TOKEN_URL = "{{ route('admin.active-calls.listen-token') }}";
         window.LISTEN_WORKLET_URL = "{{ asset('js/listen-worklet.js') }}?v={{ filemtime(public_path('js/listen-worklet.js')) }}";
         window.CSRF_TOKEN = "{{ csrf_token() }}";
@@ -236,7 +244,10 @@
 
     @if(auth()->user()->isSuperAdmin())
     <div x-data="listenModal()" x-cloak
-         @open-listen.window="open($event.detail)">
+         @open-listen.window="open($event.detail)"
+         :data-listen-mode="mode" :data-webrtc-state="rtcState" :data-webrtc-packets="rtcPackets">
+        {{-- WebRTC listen plays here (receive-only; never captures the microphone). --}}
+        <audio x-ref="rtcAudio" autoplay playsinline class="hidden"></audio>
         <div x-show="isOpen" x-cloak class="relative z-50" role="dialog" aria-modal="true"
              @keydown.escape.window="close()">
             <div x-show="isOpen" x-transition.opacity class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm"></div>
@@ -268,11 +279,33 @@
                                     </span>
                                     <span x-text="statusText"></span>
                                 </span>
-                                <span class="text-xs tabular-nums"
+                                <span class="text-xs tabular-nums" x-show="mode === 'classic'"
                                       :class="bytesRecv > 0 ? 'text-gray-400' : 'text-amber-500'"
                                       x-text="bytesRecv > 0 ? (Math.round(bytesRecv/1024) + ' KB received') : 'waiting for audio…'"></span>
+                                <span class="text-xs text-gray-400" x-show="mode === 'webrtc'">WebRTC</span>
                             </div>
-                            <div class="grid grid-cols-2 gap-5">
+                            <div class="grid grid-cols-3 gap-3" x-show="mode === 'webrtc'">
+                                <div class="rounded-xl bg-gray-50 px-3 py-3">
+                                    <p class="text-xs text-gray-500">Packets</p>
+                                    <p class="text-lg font-semibold tabular-nums"
+                                       :class="rtcPackets > 0 ? 'text-gray-900' : 'text-amber-500'" x-text="rtcPackets"></p>
+                                </div>
+                                <div class="rounded-xl bg-gray-50 px-3 py-3">
+                                    <p class="text-xs text-gray-500">Lost</p>
+                                    <p class="text-lg font-semibold tabular-nums text-gray-900"
+                                       x-text="rtcLost + (rtcPackets + rtcLost > 0 ? ' (' + (100 * rtcLost / (rtcPackets + rtcLost)).toFixed(1) + '%)' : '')"></p>
+                                </div>
+                                <div class="rounded-xl bg-gray-50 px-3 py-3">
+                                    <p class="text-xs text-gray-500">Jitter</p>
+                                    <p class="text-lg font-semibold tabular-nums text-gray-900" x-text="rtcJitterMs + ' ms'"></p>
+                                </div>
+                            </div>
+                            <div x-show="showClassicFallback" class="mt-4 flex items-center justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3">
+                                <p class="text-xs text-amber-700">WebRTC is not connected.</p>
+                                <button type="button" @click="useClassic()"
+                                        class="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 hover:bg-amber-100">Use classic listen</button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-5" x-show="mode === 'classic'">
                                 <div>
                                     <p class="text-xs font-medium text-gray-500 mb-2 flex items-center gap-1.5">
                                         <span class="w-2 h-2 rounded-full bg-indigo-500"></span>Caller (Left)
@@ -610,8 +643,17 @@
     connect();
 })();
 </script>
+@if($webrtcListen)
+<script src="https://cdn.jsdelivr.net/gh/versatica/JsSIP@3.10.1/dist/jssip.min.js"
+        integrity="sha384-fQUOcZkAKFiG+v4v0n7aV0mnWsPkEJd8HrgYoeud1dC87von2/8G3ns1qzR/o0Ko"
+        crossorigin="anonymous"></script>
+@endif
 <script>
 function listenModal() {
+    // JsSIP and RTCPeerConnection objects live outside Alpine's reactive state,
+    // so they are never wrapped in a Proxy.
+    const rtc = { ua: null, session: null, pc: null, stats: null, fallback: null };
+
     return {
         isOpen: false,
         playing: false,
@@ -620,6 +662,17 @@ function listenModal() {
         bytesRecv: 0,
         levelL: 0, levelR: 0,
         ws: null, ctx: null, node: null, _ping: null, _meter: null, _bytes: 0, _closing: false,
+        // WebRTC path (also read by the headless e2e test via data-* on the root).
+        mode: 'classic',
+        rtcState: 'idle',
+        rtcPackets: 0, rtcLost: 0, rtcJitterMs: 0,
+        showClassicFallback: false,
+        _detail: null, _gen: 0,
+
+        init() {
+            // Never leave a listener behind (it holds one of the 5 listen slots).
+            window.addEventListener('pagehide', () => this._stop());
+        },
 
         barHeight(level, i) {
             // 16-bar centre-weighted VU meter; flat baseline when silent.
@@ -630,11 +683,21 @@ function listenModal() {
         },
 
         async open(detail) {
+            this._detail = detail;
             this.caller = detail.caller || '';
             this.callee = detail.callee || '';
             this.isOpen = true;
-            this.playing = false;
             this._closing = false;
+            this.showClassicFallback = false;
+            this.rtcState = 'idle';
+            if (window.WEBRTC_LISTEN_ENABLED && window.JsSIP) return this.startWebrtc(detail);
+            return this.start(detail);
+        },
+
+        // Classic listening (engine /ws/listen + audio worklet).
+        async start(detail) {
+            this.mode = 'classic';
+            this.playing = false;
             this.bytesRecv = 0;
             this.statusText = 'Connecting…';
             this.levelL = this.levelR = 0;
@@ -704,7 +767,188 @@ function listenModal() {
             await this.play();
         },
 
+        // WebRTC listening: one-time SIP credential, JsSIP call to sip:listen@<domain>.
+        async startWebrtc(detail) {
+            this._stopWebrtc();
+            const gen = this._gen;
+            this.mode = 'webrtc';
+            this.playing = false;
+            this.rtcState = 'connecting';
+            this.rtcPackets = this.rtcLost = this.rtcJitterMs = 0;
+            this.levelL = this.levelR = 0;
+            this.showClassicFallback = false;
+            this.statusText = 'Connecting…';
+            rtc.fallback = setTimeout(() => {
+                if (gen === this._gen && this.rtcState !== 'live') this.showClassicFallback = true;
+            }, 5000);
+
+            let cred;
+            try {
+                const resp = await fetch(window.WEBRTC_LISTEN_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': window.CSRF_TOKEN },
+                    body: JSON.stringify({
+                        linked_id: detail.linkedId, unique_id: detail.uniqueId,
+                        caller: detail.caller, callee: detail.callee,
+                    }),
+                });
+                if (gen !== this._gen) return;
+                if (resp.status === 409) {
+                    // The switch was turned off after this page loaded: classic is the listen path.
+                    this._stopWebrtc();
+                    return this.start(detail);
+                }
+                if (resp.status === 410) return this._rtcFail('Call already ended.', false);
+                if (resp.status === 403) return this._rtcFail('Not authorized.', false);
+                if (!resp.ok) return this._rtcFail('WebRTC listen unavailable.', true);
+                cred = await resp.json();
+            } catch (e) {
+                if (gen === this._gen) this._rtcFail('Failed to get WebRTC credentials.', true);
+                return;
+            }
+            if (gen !== this._gen) return;
+
+            let ua;
+            try {
+                ua = new JsSIP.UA({
+                    sockets: [new JsSIP.WebSocketInterface(cred.ws_url)],
+                    uri: 'sip:' + cred.user + '@' + cred.domain,
+                    authorization_user: cred.user,
+                    password: cred.password,
+                    // The credential is single use: no REGISTER, only the one INVITE.
+                    register: false,
+                });
+            } catch (e) { return this._rtcFail('WebRTC init failed.', true); }
+            rtc.ua = ua;
+
+            let dialled = false;
+            ua.on('connected', () => {
+                // A transport reconnect must never dial a second time.
+                if (dialled || gen !== this._gen) return;
+                dialled = true;
+                this._rtcCall(ua, cred.domain, gen);
+            });
+            ua.on('disconnected', () => {
+                if (gen === this._gen && !dialled) this._rtcFail('Could not reach the listen server.', true);
+            });
+            ua.start();
+        },
+
+        _rtcCall(ua, domain, gen) {
+            this.rtcState = 'calling';
+            rtc.session = ua.call('sip:listen@' + domain, {
+                // Receive-only: no local media, so the browser never asks for the microphone.
+                mediaConstraints: { audio: false, video: false },
+                rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false },
+                pcConfig: { iceServers: [], bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' },
+                // Matches the webrtc profile (120 s); an explicit value avoids a 422 retry,
+                // which would need a second authenticated INVITE.
+                sessionTimersExpires: 120,
+                eventHandlers: {
+                    peerconnection: (e) => { if (gen === this._gen) this._rtcPreparePc(e.peerconnection, gen); },
+                    progress: () => { if (gen === this._gen) this.rtcState = 'ringing'; },
+                    confirmed: () => {
+                        if (gen !== this._gen) return;
+                        this.rtcState = 'confirmed';
+                        this.statusText = 'Connected — waiting for audio…';
+                    },
+                    ended: (e) => {
+                        if (gen !== this._gen) return;
+                        this._stopWebrtc();
+                        this.rtcState = 'ended';
+                        this.playing = false;
+                        this.statusText = 'Call ended.';
+                        this._autoClose();
+                    },
+                    failed: (e) => {
+                        if (gen !== this._gen) return;
+                        this._rtcFail('WebRTC listen failed' + (e && e.cause ? ' (' + e.cause + ')' : '') + '.', true);
+                    },
+                },
+            });
+        },
+
+        _rtcPreparePc(pc, gen) {
+            rtc.pc = pc;
+            try {
+                const tr = pc.addTransceiver('audio', { direction: 'recvonly' });
+                if (tr.setCodecPreferences && window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities) {
+                    const caps = RTCRtpReceiver.getCapabilities('audio');
+                    const pcmu = caps ? caps.codecs.filter(c => c.mimeType.toLowerCase() === 'audio/pcmu') : [];
+                    if (pcmu.length) tr.setCodecPreferences(pcmu);
+                }
+            } catch (e) {}
+            pc.addEventListener('track', (ev) => {
+                if (gen !== this._gen) return;
+                const audio = this.$refs.rtcAudio;
+                audio.srcObject = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+                // If autoplay is blocked, the Play button (a fresh gesture) starts it.
+                audio.play().then(() => { if (gen === this._gen) this.playing = true; }).catch(() => {});
+            });
+            rtc.stats = setInterval(() => this._rtcPollStats(gen), 1000);
+        },
+
+        async _rtcPollStats(gen) {
+            const pc = rtc.pc;
+            if (!pc) return;
+            let report;
+            try { report = await pc.getStats(); } catch (e) { return; }
+            if (gen !== this._gen) return;
+            report.forEach((s) => {
+                if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'audio') {
+                    this.rtcPackets = s.packetsReceived || 0;
+                    this.rtcLost = Math.max(0, s.packetsLost || 0);
+                    this.rtcJitterMs = Math.round((s.jitter || 0) * 1000);
+                }
+            });
+            if (this.rtcState === 'confirmed' && this.rtcPackets > 0) {
+                this.rtcState = 'live';
+                this.showClassicFallback = false;
+                this.statusText = 'Live — WebRTC';
+            }
+        },
+
+        _rtcFail(message, offerClassic) {
+            this._stopWebrtc();
+            this.rtcState = 'failed';
+            this.playing = false;
+            this.statusText = message;
+            this.showClassicFallback = offerClassic;
+        },
+
+        // Ends the JsSIP session and the UA (closes the WebSocket); every callback of
+        // the old attempt is ignored from here on (generation check).
+        _stopWebrtc() {
+            this._gen++;
+            clearTimeout(rtc.fallback);
+            clearInterval(rtc.stats);
+            rtc.fallback = rtc.stats = null;
+            if (rtc.session) { try { if (!rtc.session.isEnded()) rtc.session.terminate(); } catch (e) {} }
+            if (rtc.ua) { try { rtc.ua.stop(); } catch (e) {} }
+            rtc.session = rtc.ua = rtc.pc = null;
+            const audio = this.$refs && this.$refs.rtcAudio;
+            if (audio) { try { audio.pause(); } catch (e) {} audio.srcObject = null; }
+        },
+
+        useClassic() {
+            this._stopWebrtc();
+            this.showClassicFallback = false;
+            this.rtcState = 'idle';
+            this.start(this._detail);
+        },
+
         async play() {
+            if (this.mode === 'webrtc') {
+                const audio = this.$refs.rtcAudio;
+                if (rtc.session && !rtc.session.isEnded()) {
+                    if (audio && audio.srcObject) {
+                        try { await audio.play(); this.playing = true; } catch (e) {}
+                    }
+                } else if (this._detail) {
+                    this.startWebrtc(this._detail);   // listen again after Stop: fresh credential
+                }
+                return;
+            }
             if (!this.ctx) return;
             try { await this.ctx.resume(); } catch (e) {}
             this.playing = (this.ctx && this.ctx.state === 'running');
@@ -712,6 +956,13 @@ function listenModal() {
         },
 
         async stop() {
+            if (this.mode === 'webrtc') {
+                this._stopWebrtc();
+                this.rtcState = 'stopped';
+                this.playing = false;
+                this.statusText = 'Stopped.';
+                return;
+            }
             if (!this.ctx) return;
             try { await this.ctx.suspend(); } catch (e) {}
             this.playing = false;
@@ -725,6 +976,7 @@ function listenModal() {
 
         _stop() {
             this._closing = true;
+            this._stopWebrtc();
             clearInterval(this._ping);
             clearInterval(this._meter);
             if (this.ws) { try { this.ws.close(); } catch (e) {} this.ws = null; }
