@@ -98,9 +98,14 @@ No `bridge`, no `transfer`, no gateway, no `execute_extension` exists in this
 context, so a valid credential can only ever eavesdrop the one call it was minted for.
 
 ### 3. One-time credentials (engine directory + Redis)
-- Laravel mints a credential per click: user `wl-<16 random hex>`, password 32
-  random bytes, stored in Redis `webrtc_listen:<user>` as JSON
-  `{password, target_uuid, admin_id}` with **TTL 60 s**.
+- Per click, Laravel sends the engine its existing signed 30-second listen token
+  (`POST /api/webrtc-listen/credential`); the engine verifies it, resolves the call's
+  caller leg itself (never a UUID from the browser) and creates the credential: user
+  `wl-<16 random hex>`, password 32 random bytes, Redis `rswitch:webrtc_listen:<user>`
+  JSON `{password, target_uuid, admin_id, linked_id}`, **TTL 60 s**. (Engine, not
+  Laravel: Laravel's Redis keys carry a `rswitch-database-` prefix the engine does
+  not use, and the engine API is reachable via nginx `/python-api/`, so the endpoint
+  must demand the signed token.)
 - `fs_xml.py`: when FreeSWITCH asks the directory for a `wl-…` user **and the
   request comes from the `webrtc` profile** (mod_xml_curl `sip_profile` field),
   answer with that password and user variable `listen_target_uuid`; then delete
