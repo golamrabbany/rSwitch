@@ -52,6 +52,7 @@ from monitoring import fs_listen
 from monitoring.listen_manager import ListenSessionManager
 from monitoring.listen_audit import write_listen_stop
 from shared.listen_auth import verify_listen_token
+from monitoring.webrtc_listen import issue_credential
 
 
 _listen_manager = ListenSessionManager(max_sessions=3, audit_writer=write_listen_stop)
@@ -370,6 +371,23 @@ async def _fs_api(command: str) -> str:
     from monitoring.fs_monitor import esl_api
     s = get_settings()
     return await esl_api(s.fs_esl_host, s.fs_esl_port, s.fs_esl_password, command)
+
+
+class WebrtcCredentialRequest(BaseModel):
+    token: str
+
+
+@app.post("/api/webrtc-listen/credential")
+async def webrtc_listen_credential(body: WebrtcCredentialRequest):
+    """Mint a one-time FreeSWITCH WebRTC login for a signed listen token (reachable
+    from the internet via nginx, so it refuses anything without a valid token)."""
+    from fastapi.responses import JSONResponse
+    settings = get_settings()
+    status, payload = issue_credential(
+        body.token, secret=settings.listen_token_secret, now=int(time.time()),
+        monitor=get_monitor(), r=get_redis(), domain=settings.fs_domain,
+    )
+    return JSONResponse(payload, status_code=status)
 
 
 @app.websocket("/ws/listen")
