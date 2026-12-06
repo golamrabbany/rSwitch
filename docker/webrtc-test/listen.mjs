@@ -214,7 +214,8 @@ async function directListen(id, cred, target, opts = {}) {
     return new Promise((resolve) => {
       let done = false;
       const finish = (r) => { if (!done) { done = true; resolve(r); } };
-      const ua = new JsSIP.UA({ sockets: [new JsSIP.WebSocketInterface(cred.ws_url)],
+      const sock = new JsSIP.WebSocketInterface(cred.ws_url); sock.via_transport = 'WS';
+      const ua = new JsSIP.UA({ sockets: [sock],
         uri: `sip:${cred.user}@${cred.domain}`, authorization_user: cred.user, password: cred.password, register: false });
       ua.on('connected', () => {
         const s = ua.call(target || `sip:listen@${cred.domain}`, {

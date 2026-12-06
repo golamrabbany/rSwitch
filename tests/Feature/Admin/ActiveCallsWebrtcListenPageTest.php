@@ -178,6 +178,29 @@ class ActiveCallsWebrtcListenPageTest extends TestCase
         ], $out);
     }
 
+    public function test_listen_socket_says_ws_in_via_because_nginx_ends_tls(): void
+    {
+        // Behind Cloudflare the page is https, so JsSIP would put "Via: SIP/2.0/WSS"; nginx
+        // ends TLS and FreeSWITCH (ws-binding only) then answers into a transport it does not
+        // have: no 407, no 100, the listen hangs at "Connecting" (RG, 6 Dec 2026).
+        $out = $this->runPageJs(<<<'JS'
+            globalThis.JsSIP = { WebSocketInterface: function (url) { this.url = url; this.via_transport = 'WSS'; } };
+            const s = listenSocket('wss://example.test/listen-sip');
+            console.log(JSON.stringify([s.url, s.via_transport, s instanceof JsSIP.WebSocketInterface]));
+            JS);
+
+        $this->assertSame(['wss://example.test/listen-sip', 'WS', true], $out);
+    }
+
+    public function test_switch_turned_off_after_page_load_says_so_instead_of_trying_classic(): void
+    {
+        SystemSetting::set('webrtc_listen_enabled', '1');
+        $html = $this->page($this->user('super_admin'))->getContent();
+
+        // One switch for all listening: a 409 means classic is refused too.
+        $this->assertStringContainsString("if (resp.status === 409) return this._rtcFail('Listening is turned off.', false);", $html);
+    }
+
     public function test_play_restarts_a_webrtc_listen_only_when_none_is_in_progress(): void
     {
         $out = $this->runPageJs(<<<'JS'

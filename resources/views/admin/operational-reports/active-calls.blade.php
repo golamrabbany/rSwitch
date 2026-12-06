@@ -664,6 +664,15 @@ function listenSdpForFreeswitch(sdp) {
         (m, head, tail) => head + '127.0.0.1' + tail);
 }
 
+// nginx ends TLS (and Cloudflare before it), so FreeSWITCH only has a plain ws transport.
+// On an https page JsSIP writes "Via: SIP/2.0/WSS", and FreeSWITCH then sends its answer
+// to a WSS transport it does not have: no 407, no 100, the listen sits at "Connecting".
+function listenSocket(url) {
+    const socket = new JsSIP.WebSocketInterface(url);
+    socket.via_transport = 'WS';
+    return socket;
+}
+
 function listenModal() {
     // JsSIP and RTCPeerConnection objects live outside Alpine's reactive state,
     // so they are never wrapped in a Proxy.
@@ -808,11 +817,8 @@ function listenModal() {
                     }),
                 });
                 if (gen !== this._gen) return;
-                if (resp.status === 409) {
-                    // The switch was turned off after this page loaded: classic is the listen path.
-                    this._stopWebrtc();
-                    return this.start(detail);
-                }
+                // The switch was turned off after this page loaded; it covers classic too.
+                if (resp.status === 409) return this._rtcFail('Listening is turned off.', false);
                 if (resp.status === 410) return this._rtcFail('Call already ended.', false);
                 if (resp.status === 403) return this._rtcFail('Not authorized.', false);
                 if (!resp.ok) return this._rtcFail('WebRTC listen unavailable.', true);
@@ -826,7 +832,7 @@ function listenModal() {
             let ua;
             try {
                 ua = new JsSIP.UA({
-                    sockets: [new JsSIP.WebSocketInterface(cred.ws_url)],
+                    sockets: [listenSocket(cred.ws_url)],
                     uri: 'sip:' + cred.user + '@' + cred.domain,
                     authorization_user: cred.user,
                     password: cred.password,
