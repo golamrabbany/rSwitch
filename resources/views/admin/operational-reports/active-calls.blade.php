@@ -120,7 +120,7 @@
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Trunk</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Dir</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
-                    @if(auth()->user()->isSuperAdmin())
+                    @if(auth()->user()->isSuperAdmin() && (bool) \App\Models\SystemSetting::get('webrtc_listen_enabled', false))
                         <th class="px-3 py-2 text-left font-semibold text-gray-600">Listen</th>
                     @endif
                 </tr>
@@ -228,13 +228,14 @@
     </div>
 
     @php
-        // WebRTC listening only when the server switch is on (default off), and
-        // only for the super admin; otherwise the modal uses classic listening.
+        // Listening of any kind only when the server switch is on (default off), and
+        // only for the super admin. On = WebRTC, classic as the in-modal fallback.
         $webrtcListen = auth()->user()->isSuperAdmin()
             && (bool) \App\Models\SystemSetting::get('webrtc_listen_enabled', false);
     @endphp
     <script>
         window.IS_SUPER_ADMIN = @json(auth()->user()->isSuperAdmin());
+        window.LISTEN_ENABLED = @json($webrtcListen);
         window.WEBRTC_LISTEN_ENABLED = @json($webrtcListen);
         window.WEBRTC_LISTEN_URL = "{{ route('admin.active-calls.webrtc-listen') }}";
         window.LISTEN_TOKEN_URL = "{{ route('admin.active-calls.listen-token') }}";
@@ -512,7 +513,7 @@
             <td class="px-3 py-2 text-xs text-gray-600">${escapeHtml(call.trunk || '—')}</td>
             <td class="px-3 py-2">${dirBadge}</td>
             <td class="px-3 py-2 status-cell">${statusBadge}</td>
-            ${window.IS_SUPER_ADMIN ? `<td class="px-3 py-2"><button type="button" class="listen-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 transition-colors" data-linked="${escapeHtml(call.linked_id || '')}" data-unique="${escapeHtml(call.unique_id || '')}" data-caller="${escapeHtml(call.caller || '')}" data-callee="${escapeHtml(call.callee || '')}"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072M12 6.343a8 8 0 010 11.314M5 9v6h4l5 5V4L9 9H5z"/></svg>Listen</button></td>` : ''}
+            ${window.LISTEN_ENABLED ? `<td class="px-3 py-2"><button type="button" class="listen-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 transition-colors" data-linked="${escapeHtml(call.linked_id || '')}" data-unique="${escapeHtml(call.unique_id || '')}" data-caller="${escapeHtml(call.caller || '')}" data-callee="${escapeHtml(call.callee || '')}"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072M12 6.343a8 8 0 010 11.314M5 9v6h4l5 5V4L9 9H5z"/></svg>Listen</button></td>` : ''}
         `;
 
         callsTableBody.prepend(tr);
@@ -626,7 +627,7 @@
     }, 25000);
 
     // Delegated Listen-button handler (works for snapshot + event rows).
-    if (window.IS_SUPER_ADMIN && callsTableBody) {
+    if (window.LISTEN_ENABLED && callsTableBody) {
         callsTableBody.addEventListener('click', function (e) {
             const btn = e.target.closest('.listen-btn');
             if (!btn) return;

@@ -92,17 +92,25 @@ class ActiveCallsWebrtcListenPageTest extends TestCase
         $this->assertStringContainsString('/ws/listen?token=', $html);
     }
 
-    public function test_switch_off_renders_classic_only_without_jssip(): void
+    public function test_switch_off_renders_no_listen_button_and_no_jssip(): void
     {
         $html = $this->page($this->user('super_admin'))->getContent();
 
+        $this->assertStringContainsString('window.LISTEN_ENABLED = false;', $html);
         $this->assertStringContainsString('window.WEBRTC_LISTEN_ENABLED = false;', $html);
         $this->assertStringNotContainsString('jssip.min.js', strtolower($html));
-        $this->assertStringContainsString(
-            'window.LISTEN_TOKEN_URL = "' . route('admin.active-calls.listen-token') . '"',
-            $html,
-        );
-        $this->assertStringContainsString('/ws/listen?token=', $html);
+        $this->assertDoesNotMatchRegularExpression('#<th[^>]*>Listen</th>#', $html);
+        $this->assertStringContainsString('${window.LISTEN_ENABLED ? `<td', $html);
+    }
+
+    public function test_switch_on_renders_listen_button_column(): void
+    {
+        SystemSetting::set('webrtc_listen_enabled', '1');
+
+        $html = $this->page($this->user('super_admin'))->getContent();
+
+        $this->assertStringContainsString('window.LISTEN_ENABLED = true;', $html);
+        $this->assertMatchesRegularExpression('#<th[^>]*>Listen</th>#', $html);
     }
 
     public function test_regular_admin_gets_no_listen_modal_or_jssip_even_when_switch_on(): void

@@ -17,6 +17,12 @@ class LiveListenController extends Controller
         // Defense-in-depth: route middleware already restricts to super_admin.
         abort_unless(auth()->user()->isSuperAdmin(), 403);
 
+        // One switch for all listening (user decision 6 Dec 2026): off = no listen at all,
+        // classic included; on = WebRTC with classic as the in-modal fallback.
+        if (! (bool) SystemSetting::get('webrtc_listen_enabled', false)) {
+            return response()->json(['error' => 'disabled'], 409);
+        }
+
         $data = $request->validate([
             'linked_id' => ['required', 'string', 'max:128'],
             'unique_id' => ['nullable', 'string', 'max:128'],
