@@ -148,9 +148,16 @@ pw_run() { # pw_run <name> <mode> [docker run flags...]
     -v "$PWD/docker/webrtc-test:/work" -v rswitch-webrtc-test-node-modules:/work/node_modules -w /work \
     -e MODE="$mode" -e BASE=http://e2e-nginx -e COOKIE_NAME="$COOKIE_NAME" -e COOKIE_VALUE="$COOKIE_VALUE" \
     -e SURVIVE_S="$SURVIVE_S" -e FS_DOMAIN="$FS_DOMAIN" -e SIP_USER="$SIP_A" -e SIP_PW="$SIP_A_PW" \
+    -e ENDED_USER="$ENDED_USER" -e ENDED_PW="$ENDED_PW" \
     -e ESL_PW="$(dc exec -T python-api printenv FS_ESL_PASSWORD | tr -d '\r')" \
     "$PW_IMG" sh -c 'npm install --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1 && node listen.mjs'
 }
+# A listen credential whose target call does not exist (ended): the dialplan must
+# refuse it before answer. Seeded the way the engine mints one (monitoring/webrtc_listen.py).
+ENDED_USER="wl-$(openssl rand -hex 8)"; ENDED_PW=$(openssl rand -hex 32)
+dc exec -T redis redis-cli SET "rswitch:webrtc_listen:$ENDED_USER" \
+  "{\"password\": \"$ENDED_PW\", \"target_uuid\": \"$(python3 -c 'import uuid; print(uuid.uuid4())')\", \"admin_id\": $ADMIN_ID, \"linked_id\": \"e2e-ended\"}" \
+  EX 900 >/dev/null
 PW_OUT=$(mktemp)
 pw_run e2e-pw main 2>&1 | tee "$PW_OUT"
 PW_RC=${PIPESTATUS[0]}
@@ -177,8 +184,11 @@ check 5 "(c) audit call.listen.stop (engine) for $PAGE_WL" "1" "$(audit_count ca
 STOP_ROW=$(sql "SELECT CONCAT(user_id,' ',new_values) FROM audit_logs WHERE action='call.listen.stop' AND created_at >= NOW() - INTERVAL 1 HOUR AND JSON_UNQUOTE(JSON_EXTRACT(new_values,'$.wl_user'))='$PAGE_WL'")
 check 5 "stop row: the super admin, the call, a duration >= $((SURVIVE_S - 5)) s" "1" \
   "$(python3 -c "import sys,json; u,j=sys.argv[1].split(' ',1); d=json.loads(j); print(1 if u=='$ADMIN_ID' and d.get('duration_seconds',0)>=$SURVIVE_S-5 and d.get('linked_id')=='$LINKED' else 0)" "$STOP_ROW" 2>/dev/null)" "$STOP_ROW"
-check 5 "the password is never written to an audit row" "0" \
-  "$(sql "SELECT COUNT(*) FROM audit_logs WHERE created_at >= NOW() - INTERVAL 1 HOUR AND new_values LIKE '%password%'")"
+check 5 "listen audit rows exist (the password check below is not vacuous)" "1" \
+  "$([ "$(sql "SELECT COUNT(*) FROM audit_logs WHERE action LIKE 'call.listen.%' AND created_at >= NOW() - INTERVAL 1 HOUR")" -gt 0 ] && echo 1 || echo 0)"
+check 5 "the password is never written to a listen audit row" "0" \
+  "$(sql "SELECT COUNT(*) FROM audit_logs WHERE action LIKE 'call.listen.%' AND created_at >= NOW() - INTERVAL 1 HOUR AND (new_values LIKE '%password%' OR new_values LIKE '%$ENDED_PW%')")"
+check 5 "the refused listen of an ended call was never audited as started" "0" "$(audit_count call.listen.start "$ENDED_USER")"
 
 # --- (g) the carrier saw one INVITE only ---------------------------------------------------
 check 3 "(g)/(f) carrier received exactly one INVITE (the real call)" "1" \

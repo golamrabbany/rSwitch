@@ -7,6 +7,8 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
+use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /**
@@ -78,7 +80,8 @@ class ActiveCallsWebrtcListenPageTest extends TestCase
         // FreeSWITCH 1.10 answers without a=mid/BUNDLE: max-bundle makes Chrome refuse it.
         $this->assertStringContainsString("bundlePolicy: 'balanced'", $html);
         $this->assertStringNotContainsString("bundlePolicy: 'max-bundle'", $html);
-        $this->assertStringContainsString("\\.local( \\d+ typ host)/gm", $html);
+        // Every host candidate (mDNS or a raw/RFC1918/IPv6 address) gets the placeholder.
+        $this->assertStringContainsString("\\S+( \\d+ typ host\\b)/gm", $html);
         $this->assertStringContainsString("sdp: (e) => { if (e.originator === 'local') e.sdp = listenSdpForFreeswitch(e.sdp); }", $html);
 
         // Classic listening is still wired as the fallback.
@@ -111,5 +114,85 @@ class ActiveCallsWebrtcListenPageTest extends TestCase
         $this->assertStringNotContainsString('jssip.min.js', strtolower($html));
         $this->assertStringNotContainsString('x-data="listenModal()"', $html);
         $this->assertStringContainsString('window.WEBRTC_LISTEN_ENABLED = false;', $html);
+    }
+
+    /**
+     * Runs the page's own listen script (the rendered <script> block that defines
+     * listenSdpForFreeswitch and listenModal) under node, followed by $js, which must
+     * print one JSON value. Real JavaScript semantics, not a PHP regex look-alike.
+     */
+    private function runPageJs(string $js): mixed
+    {
+        $node = (new ExecutableFinder())->find('node');
+        if (! $node) {
+            $this->markTestSkipped('node is not installed');
+        }
+        SystemSetting::set('webrtc_listen_enabled', '1');
+        $html = $this->page($this->user('super_admin'))->getContent();
+        $this->assertSame(1, preg_match('#<script>\s*(// FreeSWITCH 1\.10 drops mDNS.*?function listenModal\(\).*?)</script>#s', $html, $m));
+
+        $file = tempnam(sys_get_temp_dir(), 'listen-js-');
+        file_put_contents($file, $m[1] . "\n;(async () => {\n" . $js . "\n})();\n");
+        try {
+            $p = new Process([$node, $file]);
+            $p->mustRun();
+        } finally {
+            @unlink($file);
+        }
+
+        return json_decode(trim($p->getOutput()), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function test_offer_fixup_replaces_every_host_candidate_and_keeps_srflx_and_relay(): void
+    {
+        $in = [
+            'v=0',
+            'a=candidate:1 1 udp 2122260223 8a2b5c3d-1e2f-4a5b-9c8d-7e6f5a4b3c2d.local 54321 typ host generation 0 network-id 1',
+            'a=candidate:2 1 udp 2122260223 192.168.1.20 54322 typ host generation 0 network-id 1',
+            'a=candidate:3 1 udp 2122129151 2001:db8::1 54323 typ host generation 0 network-id 2',
+            'a=candidate:4 1 tcp 1518280447 10.0.0.5 9 typ host tcptype active generation 0',
+            'a=candidate:5 1 udp 1686052607 203.0.113.7 61000 typ srflx raddr 192.168.1.20 rport 54322 generation 0',
+            'a=candidate:6 1 udp 41885439 198.51.100.9 3478 typ relay raddr 203.0.113.7 rport 61000 generation 0',
+            'a=rtcp-mux',
+        ];
+        $out = $this->runPageJs('console.log(JSON.stringify(listenSdpForFreeswitch(' . json_encode(implode("\r\n", $in) . "\r\n") . ').split("\\r\\n")));');
+
+        $this->assertSame([
+            'v=0',
+            'a=candidate:1 1 udp 2122260223 127.0.0.1 54321 typ host generation 0 network-id 1',
+            'a=candidate:2 1 udp 2122260223 127.0.0.1 54322 typ host generation 0 network-id 1',
+            'a=candidate:3 1 udp 2122129151 127.0.0.1 54323 typ host generation 0 network-id 2',
+            'a=candidate:4 1 tcp 1518280447 127.0.0.1 9 typ host tcptype active generation 0',
+            $in[5],
+            $in[6],
+            'a=rtcp-mux',
+            '',
+        ], $out);
+    }
+
+    public function test_play_restarts_a_webrtc_listen_only_when_none_is_in_progress(): void
+    {
+        $out = $this->runPageJs(<<<'JS'
+            const result = {};
+            for (const state of ['idle', 'connecting', 'calling', 'ringing', 'confirmed', 'live', 'stopped', 'failed', 'ended']) {
+                const m = listenModal();
+                m.$refs = { rtcAudio: null };
+                m.mode = 'webrtc';
+                m.rtcState = state;
+                m._detail = { linkedId: 'x' };
+                let starts = 0;
+                m.startWebrtc = () => { starts++; };
+                await m.play();
+                result[state] = starts;
+            }
+            console.log(JSON.stringify(result));
+            JS);
+
+        // While an attempt is under way, Play must not abort it, mint another
+        // credential and write another call.listen.request row.
+        $this->assertSame([
+            'idle' => 1, 'connecting' => 0, 'calling' => 0, 'ringing' => 0, 'confirmed' => 0,
+            'live' => 0, 'stopped' => 1, 'failed' => 1, 'ended' => 1,
+        ], $out);
     }
 }

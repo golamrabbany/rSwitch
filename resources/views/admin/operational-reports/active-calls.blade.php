@@ -651,12 +651,15 @@
 <script>
 // FreeSWITCH 1.10 drops mDNS ICE candidates ("<uuid>.local ... not an IP address") and
 // answers 488 when none is left, and a browser that was never given the microphone
-// offers nothing else (no STUN here). Put a loopback placeholder in their place:
-// FreeSWITCH accepts it (webrtc profile apply-candidate-acl loopback.auto) and, while
-// DTLS is not yet up, latches the media to the address the browser's ICE checks really
-// come from, so the placeholder is never used for audio. Proven by docker/sipp/run-webrtc-listen.sh.
+// offers nothing else (no STUN here). A browser that does expose raw host addresses
+// (enterprise policy, extensions, other browsers) offers LAN/IPv6 ones the webrtc
+// profile's candidate ACL rejects: 488 again. So every host candidate, mDNS or raw,
+// gets a loopback placeholder (srflx/relay stay as they are): FreeSWITCH accepts it
+// (apply-candidate-acl loopback.auto) and, while DTLS is not yet up, latches the media
+// to the address the browser's ICE checks really come from, so the placeholder is
+// never used for audio. Proven by docker/sipp/run-webrtc-listen.sh.
 function listenSdpForFreeswitch(sdp) {
-    return sdp.replace(/^(a=candidate:\S+ \d+ \S+ \d+ )[0-9A-Za-z-]+\.local( \d+ typ host)/gm,
+    return sdp.replace(/^(a=candidate:\S+ \d+ \S+ \d+ )\S+( \d+ typ host\b)/gm,
         (m, head, tail) => head + '127.0.0.1' + tail);
 }
 
@@ -959,8 +962,11 @@ function listenModal() {
                     if (audio && audio.srcObject) {
                         try { await audio.play(); this.playing = true; } catch (e) {}
                     }
-                } else if (this._detail) {
-                    this.startWebrtc(this._detail);   // listen again after Stop: fresh credential
+                } else if (this._detail && ['idle', 'stopped', 'failed', 'ended'].includes(this.rtcState)) {
+                    // Listen again after Stop/failure: fresh credential. Never while an
+                    // attempt is under way: that would abort it, mint another credential
+                    // and write another call.listen.request row.
+                    this.startWebrtc(this._detail);
                 }
                 return;
             }

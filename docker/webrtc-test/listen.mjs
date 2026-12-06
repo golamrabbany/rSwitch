@@ -82,7 +82,8 @@ function watchHangups() {
         if (i > 0) ev[line.slice(0, i)] = decodeURIComponent(line.slice(i + 2));
       }
       const m = (ev['Channel-Name'] || '').match(/^sofia\/webrtc\/(wl-[0-9a-f]{16})@/);
-      if (m) hangups.set(m[1], { disposition: ev['variable_sip_hangup_disposition'] || '', cause: ev['Hangup-Cause'] || '' });
+      if (m) hangups.set(m[1], { disposition: ev['variable_sip_hangup_disposition'] || '', cause: ev['Hangup-Cause'] || '',
+        answered: (ev['Caller-Channel-Answered-Time'] || '0') !== '0' });
     }
   });
   sock.on('error', () => {});
@@ -135,7 +136,8 @@ page.on('websocket', (ws) => {
     if (!/^([A-Z]+ sip:|SIP\/2\.0 )/.test(line)) return;
     const cseq = (p.match(/\r\nCSeq: *([^\r]+)/i) || [])[1] || '';
     const callId = (p.match(/\r\nCall-ID: *([^\r]+)/i) || [])[1] || '';
-    sip.push({ t: Date.now(), dir, line, cseq, callId,
+    const from = (p.match(/\r\nFrom:[^\r]*sip:(wl-[0-9a-f]{16})@/i) || [])[1] || '';
+    sip.push({ t: Date.now(), dir, line, cseq, callId, from,
       auth: /\r\n(Proxy-)?Authorization:/i.test(p), sdp: p.includes('\r\n\r\nv=0') ? p.split('\r\n\r\n')[1] : '' });
   };
   ws.on('framesent', rec('out'));
@@ -206,8 +208,8 @@ async function mint(linkedId) {
 // A listener of our own (JsSIP from the page), outside the modal. Resolves on
 // confirmed/failed. The session stays up until hangupDirect(id).
 async function directListen(id, cred, target, opts = {}) {
-  const { fixup = true, bundlePolicy = 'balanced' } = opts;
-  return page.evaluate(async ({ id, cred, target, fixup, bundlePolicy }) => {
+  const { fixup = true, bundlePolicy = 'balanced', rawHost = false } = opts;
+  return page.evaluate(async ({ id, cred, target, fixup, bundlePolicy, rawHost }) => {
     window.__direct = window.__direct || {};
     return new Promise((resolve) => {
       let done = false;
@@ -222,7 +224,16 @@ async function directListen(id, cred, target, opts = {}) {
           sessionTimersExpires: 120,
           eventHandlers: {
             // The page's own offer fix-up (mDNS candidates -> placeholder FreeSWITCH accepts).
-            sdp: (e) => { if (fixup && e.originator === 'local') e.sdp = window.listenSdpForFreeswitch(e.sdp); },
+            sdp: (e) => {
+              if (e.originator !== 'local') return;
+              // rawHost: act like a browser that exposes raw host addresses (no mDNS):
+              // an RFC1918 and an IPv6 host candidate in place of each .local one.
+              if (rawHost) {
+                e.sdp = e.sdp.replace(/^(a=candidate:\S+ \d+ \S+ \d+ )\S+\.local( \d+ typ host.*)$/gm,
+                  (m, head, tail) => `${head}192.168.77.7${tail}\r\n${head.replace(/^a=candidate:(\S+)/, 'a=candidate:$1v6')}fd00::77${tail}`);
+              }
+              if (fixup) e.sdp = window.listenSdpForFreeswitch(e.sdp);
+            },
             confirmed: () => { window.__direct[id] = { ua, s }; finish({ result: 'confirmed' }); },
             failed: (e) => {
               try { ua.stop(); } catch (x) {}
@@ -235,7 +246,7 @@ async function directListen(id, cred, target, opts = {}) {
       ua.start();
       setTimeout(() => { try { ua.stop(); } catch (x) {} finish({ result: 'timeout' }); }, 20000);
     });
-  }, { id, cred, target, fixup, bundlePolicy });
+  }, { id, cred, target, fixup, bundlePolicy, rawHost });
 }
 async function directPackets(id) {
   return page.evaluate(async (id) => {
@@ -290,7 +301,14 @@ await sleep(5000);
 const st = await pcStats(0);
 info(`stats after 5 s: ${JSON.stringify(st)}`);
 check(2, 'inbound-rtp packetsReceived > 100 after 5 s', st && st.packets > 100, `packets=${st && st.packets}`);
-check(2, 'audio is not silent (audioLevel > 0)', st && st.audioLevel > 0, `audioLevel=${st && st.audioLevel} energy=${st && st.energy}`);
+// Real audio, not comfort noise: the level is well above the noise floor on every
+// sample and the received energy keeps growing over ~3 s.
+const samples = [st];
+for (let i = 0; i < 3; i++) { await sleep(1000); samples.push(await pcStats(0)); }
+const levels = samples.map((x) => (x && x.audioLevel) || 0);
+const energyGrowth = ((samples[3] && samples[3].energy) || 0) - ((st && st.energy) || 0);
+check(2, 'audio is not silent (audioLevel > 0.01 on 4 samples over 3 s)', levels.every((l) => l > 0.01), `audioLevel=${levels.join(',')}`);
+check(2, 'received audio energy keeps growing (> 0.01 over 3 s)', energyGrowth > 0.01, `energy ${st && st.energy} -> ${samples[3] && samples[3].energy}`);
 check(2, 'codec PCMU', st && st.codec === 'audio/PCMU', `codec=${st && st.codec}`);
 check(2, 'ICE connected, DTLS connected, no STUN/TURN servers configured',
   st && ['connected', 'completed'].includes(st.ice) && st.dtls === 'connected' && st.iceServers === 0,
@@ -360,6 +378,35 @@ check(2, 'control: bundlePolicy max-bundle -> Chrome rejects FreeSWITCH\'s answe
 await hangupDirect('maxbundle');
 await waitFor(async () => (await limitUsage()) === 1, 5000);
 
+// A browser exposing raw host addresses (RFC1918 + IPv6, no mDNS): the page's fix-up turns
+// every host candidate into the placeholder, and the media still flows.
+const raw = await directListen('raw', await mint(linkedId), null, { rawHost: true });
+await sleep(2000);
+const rawPk = await directPackets('raw');
+const rawInvite = [...sip].reverse().find((m) => m.dir === 'out' && m.line.startsWith('INVITE ') && m.sdp && m.auth);
+const rawHosts = rawInvite ? rawInvite.sdp.split('\r\n').filter((l) => / typ host\b/.test(l)).map((l) => l.split(' ')[4]) : [];
+check(2, 'raw-IP host candidates (RFC1918 + IPv6) -> all sent as the placeholder, listen connects with audio',
+  raw.result === 'confirmed' && rawPk > 0 && rawHosts.length >= 2 && rawHosts.every((a) => a === '127.0.0.1'),
+  `result=${raw.result} packets=${rawPk} host addresses=${rawHosts.join(',')}`);
+await hangupDirect('raw');
+await waitFor(async () => (await limitUsage()) === 1, 5000);
+
+// A credential whose target call no longer exists (seeded by run-webrtc-listen.sh):
+// refused by the dialplan before answer, no limit slot taken.
+if (env('ENDED_USER')) {
+  const endedUser = env('ENDED_USER');
+  const ended = await directListen('ended', { ws_url: pageCred.ws_url, user: endedUser, password: env('ENDED_PW'), domain: `listen.${FS_DOMAIN}` }, null);
+  const endedHangup = await waitFor(async () => hangups.get(endedUser), 3000, 100);
+  const endedCalls = new Set(sip.filter((m) => m.from === endedUser).map((m) => m.callId));
+  const endedOk = sip.filter((m) => m.dir === 'in' && endedCalls.has(m.callId) && /^SIP\/2\.0 (200|183)/.test(m.line) && m.cseq.includes('INVITE'));
+  check(3, 'listen of an ended call -> refused (CALL_REJECTED), never answered',
+    ended.result === 'failed' && !!endedHangup && endedHangup.cause === 'CALL_REJECTED' && !endedHangup.answered && endedOk.length === 0,
+    `${JSON.stringify(ended)} hangup=${JSON.stringify(endedHangup)} 200/183=${endedOk.length}`);
+  check(4, 'the refused listen took no limit slot', (await limitUsage()) === 1);
+} else {
+  check(3, 'listen of an ended call: ENDED_USER credential seeded by the harness', false);
+}
+
 // (h) the limit: page listener + 4 more = 5; the 6th is refused ------------------------------------
 const more = [];
 for (let i = 1; i <= LIMIT - 1; i++) {
@@ -369,7 +416,7 @@ for (let i = 1; i <= LIMIT - 1; i++) {
 check(4, `${LIMIT} concurrent listeners connect`, more.every((r) => r.result === 'confirmed'), more.map((r) => r.result).join(','));
 check(4, `limit count is ${LIMIT}`, (await limitUsage()) === LIMIT);
 const sixth = await directListen('l6', await mint(linkedId), null);
-check(4, `(h) listener ${LIMIT + 1} refused`, sixth.result === 'failed', JSON.stringify(sixth));
+check(4, `(h) listener ${LIMIT + 1} refused with 486 Busy`, sixth.result === 'failed' && sixth.status === 486, JSON.stringify(sixth));
 for (let i = 1; i <= LIMIT - 1; i++) await hangupDirect(`l${i}`);
 const back = await waitFor(async () => (await limitUsage()) === 1, 8000);
 check(4, 'after hanging up 4, limit count back to 1', !!back);
@@ -401,6 +448,9 @@ info(`audit wl_user of the page listen: ${pageCred.user}`);
 console.log(`PAGE_WL_USER ${pageCred.user}`);
 
 // Stop: BYE and the slot is freed --------------------------------------------------------
+// (d) replayed this user's credential: FreeSWITCH refused that INVITE as a CS_NEW channel
+// of the same wl- user (CALL_REJECTED). Forget it, so only the Stop hangup is read.
+hangups.delete(pageCred.user);
 await page.locator('button[x-show="playing"]').click();
 const stopFreed = await waitFor(async () => (await limitUsage()) === 0, 5000, 250);
 const stopHangup = await waitFor(async () => hangups.get(pageCred.user), 3000, 100);
@@ -410,9 +460,16 @@ check(4, 'Stop frees the slot (limit 0)', !!stopFreed);
 // Listen again (fresh credential), then close the page: BYE and the slot is freed ------------------
 const beforeAgain = creds.length;
 await page.locator('button[x-show="!playing"]').first().click();
+// A second Play while that listen is still connecting must not restart it.
+const stateAtSecondClick = (await pageState()).state;
+await page.locator('button[x-show="!playing"]').first().click();
 const again = await page.waitForSelector('[data-webrtc-state="live"]', { state: 'attached', timeout: 20000 }).then(() => true, () => false);
 const againCred = creds[beforeAgain];
 check(4, 'listening again after Stop works (fresh credential)', again && !!againCred && againCred.user !== pageCred.user, againCred && againCred.user);
+await sleep(1000);
+check(4, 'Play pressed again while connecting: no second credential, the attempt is not restarted',
+  ['connecting', 'calling', 'ringing'].includes(stateAtSecondClick) && creds.length - beforeAgain === 1 && (await pageState()).state === 'live',
+  `state at 2nd click=${stateAtSecondClick} credentials minted=${creds.length - beforeAgain}`);
 const closeAt = Date.now();
 await page.close({ runBeforeUnload: true });
 const closeFreed = await waitFor(async () => (await limitUsage()) === 0, 10000, 250);

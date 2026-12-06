@@ -54,10 +54,20 @@ def test_listen_extension_is_exactly_the_agreed_sequence():
     extensions = _context().findall("extension")
     assert len(extensions) == 1
     conditions = extensions[0].findall("condition")
-    assert len(conditions) == 1
-    cond = conditions[0]
-    assert cond.get("field") == "${listen_target_uuid}"
-    assert cond.get("expression") == UUID_RE
+    assert len(conditions) == 2
+    # 1. A strict UUID, checked before anything expands it.
+    shape = conditions[0]
+    assert shape.get("field") == "${listen_target_uuid}"
+    assert shape.get("expression") == UUID_RE
+    assert shape.get("break") in (None, "on-false")
+    assert shape.findall("action") == []
+    assert [(a.get("application"), a.get("data")) for a in shape.findall("anti-action")] == [
+        ("hangup", "CALL_REJECTED"),
+    ]
+    # 2. The target call still exists, else hang up without answering (spec section 2).
+    cond = conditions[1]
+    assert cond.get("field") == "${uuid_exists(${listen_target_uuid})}"
+    assert cond.get("expression") == "^true$"
     assert [(a.get("application"), a.get("data")) for a in cond.findall("action")] == [
         ("limit", "hash webrtc_listen global 5 !USER_BUSY"),
         ("set", "eavesdrop_enable_dtmf=false"),
@@ -68,6 +78,17 @@ def test_listen_extension_is_exactly_the_agreed_sequence():
     assert [(a.get("application"), a.get("data")) for a in cond.findall("anti-action")] == [
         ("hangup", "CALL_REJECTED"),
     ]
+
+
+def test_an_ended_target_is_refused_before_answer():
+    """Conditions are evaluated while the dialplan is hunted, before any action runs:
+    a target that no longer exists is hung up without answer (and takes no limit slot)."""
+    conditions = _context().find("extension").findall("condition")
+    exists = [c for c in conditions if "uuid_exists" in (c.get("field") or "")]
+    assert len(exists) == 1
+    assert conditions.index(exists[0]) > 0  # only after the strict UUID check
+    assert "answer" not in [a.get("application") for a in exists[0].findall("anti-action")]
+    assert all(c.get("break") in (None, "on-false") for c in conditions)
 
 
 def test_dtmf_is_disabled_before_eavesdrop_starts():
