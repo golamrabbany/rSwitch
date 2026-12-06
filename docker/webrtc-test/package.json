@@ -1,0 +1,10 @@
+{
+  "name": "rswitch-webrtc-listen-test",
+  "private": true,
+  "type": "module",
+  "description": "Headless Chromium end-to-end test of WebRTC live listening (docker/sipp/run-webrtc-listen.sh).",
+  "dependencies": {
+    "jssip": "3.10.1",
+    "playwright": "1.49.1"
+  }
+}

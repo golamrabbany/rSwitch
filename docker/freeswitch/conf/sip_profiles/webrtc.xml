@@ -51,15 +51,24 @@
 
     <!-- ICE: take candidates that are public (wan.auto) or on this host's own networks
          (localnet.auto, for testing on the box/Docker). The browser's connectivity
-         checks latch the media to wherever they really come from. -->
+         checks latch the media to wherever they really come from.
+         loopback.auto: without STUN (and without a microphone grant) the browser offers
+         only mDNS .local host candidates, which FreeSWITCH 1.10 cannot use (488). The
+         Active Calls page replaces them with a 127.0.0.1 placeholder that this accepts;
+         the media then latches to the real source of the browser's ICE checks. -->
     <param name="apply-candidate-acl" value="wan.auto"/>
     <param name="apply-candidate-acl" value="localnet.auto"/>
+    <param name="apply-candidate-acl" value="loopback.auto"/>
     <param name="rtp-autofix-timing" value="true"/>
 
     <!-- The browser has no microphone and sends no RTP: a media timeout would hang
          every listener up. The listen ends when the target call ends or the
          browser leaves. -->
     <param name="rtp-timeout-sec" value="0"/>
+    <!-- A clocked RTP read. Without a timer, reading a channel that receives no RTP
+         waits out a 1 s poll before returning one silence frame, and eavesdrop is
+         paced by that read: the listener got one 20 ms packet per second (silence). -->
+    <param name="rtp-timer-name" value="soft"/>
     <param name="rtp-hold-timeout-sec" value="0"/>
     <!-- Session timers catch a browser that vanished without closing its WebSocket:
          the refresh fails and the listener is hung up, freeing its limit slot.

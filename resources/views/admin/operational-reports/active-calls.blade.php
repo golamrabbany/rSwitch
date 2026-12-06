@@ -649,6 +649,17 @@
         crossorigin="anonymous"></script>
 @endif
 <script>
+// FreeSWITCH 1.10 drops mDNS ICE candidates ("<uuid>.local ... not an IP address") and
+// answers 488 when none is left, and a browser that was never given the microphone
+// offers nothing else (no STUN here). Put a loopback placeholder in their place:
+// FreeSWITCH accepts it (webrtc profile apply-candidate-acl loopback.auto) and, while
+// DTLS is not yet up, latches the media to the address the browser's ICE checks really
+// come from, so the placeholder is never used for audio. Proven by docker/sipp/run-webrtc-listen.sh.
+function listenSdpForFreeswitch(sdp) {
+    return sdp.replace(/^(a=candidate:\S+ \d+ \S+ \d+ )[0-9A-Za-z-]+\.local( \d+ typ host)/gm,
+        (m, head, tail) => head + '127.0.0.1' + tail);
+}
+
 function listenModal() {
     // JsSIP and RTCPeerConnection objects live outside Alpine's reactive state,
     // so they are never wrapped in a Proxy.
@@ -840,12 +851,16 @@ function listenModal() {
                 // Receive-only: no local media, so the browser never asks for the microphone.
                 mediaConstraints: { audio: false, video: false },
                 rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false },
-                pcConfig: { iceServers: [], bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' },
+                // 'balanced', not 'max-bundle': FreeSWITCH 1.10 answers without a=mid or a
+                // BUNDLE group, which Chrome refuses under max-bundle (Bad Media Description).
+                // One audio m-line, so nothing is lost; rtcp-mux FreeSWITCH does answer.
+                pcConfig: { iceServers: [], bundlePolicy: 'balanced', rtcpMuxPolicy: 'require' },
                 // Matches the webrtc profile (120 s); an explicit value avoids a 422 retry,
                 // which would need a second authenticated INVITE.
                 sessionTimersExpires: 120,
                 eventHandlers: {
                     peerconnection: (e) => { if (gen === this._gen) this._rtcPreparePc(e.peerconnection, gen); },
+                    sdp: (e) => { if (e.originator === 'local') e.sdp = listenSdpForFreeswitch(e.sdp); },
                     progress: () => { if (gen === this._gen) this.rtcState = 'ringing'; },
                     confirmed: () => {
                         if (gen !== this._gen) return;

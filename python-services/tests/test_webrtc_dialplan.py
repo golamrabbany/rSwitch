@@ -144,3 +144,21 @@ def test_profile_authenticates_only_in_the_listen_domain():
     assert params["challenge-realm"] == "$${webrtc_listen_domain}"
     assert params["force-register-domain"] == "$${webrtc_listen_domain}"
     assert params["force-register-db-domain"] == "$${webrtc_listen_domain}"
+
+
+def test_profile_accepts_the_pages_loopback_placeholder_candidate():
+    """Without STUN (and without a microphone grant) the browser offers only mDNS
+    .local host candidates, which FreeSWITCH 1.10 drops, answering 488. The Active
+    Calls page swaps them for 127.0.0.1 (listenSdpForFreeswitch); the profile must
+    accept that, and the media then latches to the browser's real ICE source.
+    Proven end to end by docker/sipp/run-webrtc-listen.sh."""
+    acls = [p.get("value") for p in ET.parse(PROFILE).getroot().iter("param")
+            if p.get("name") == "apply-candidate-acl"]
+    assert acls == ["wan.auto", "localnet.auto", "loopback.auto"]
+
+
+def test_profile_clocks_rtp_so_eavesdrop_is_not_paced_by_a_silent_browser():
+    """The browser listens only and sends no RTP. eavesdrop writes one frame per read
+    of the listener channel; without an RTP timer that read waits out a 1 s poll, so
+    the listener got one 20 ms packet per second. Found by docker/sipp/run-webrtc-listen.sh."""
+    assert _params(PROFILE).get("rtp-timer-name") == "soft"

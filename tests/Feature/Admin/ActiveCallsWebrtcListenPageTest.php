@@ -72,6 +72,14 @@ class ActiveCallsWebrtcListenPageTest extends TestCase
         $this->assertStringContainsString('data-webrtc-state', $html);
         $this->assertStringContainsString('Use classic listen', $html);
         $this->assertStringNotContainsString('getUserMedia', $html);
+        // mDNS (.local) candidates are swapped for a placeholder FreeSWITCH accepts
+        // (it answers 488 to an offer with only .local candidates).
+        $this->assertStringContainsString('function listenSdpForFreeswitch(sdp)', $html);
+        // FreeSWITCH 1.10 answers without a=mid/BUNDLE: max-bundle makes Chrome refuse it.
+        $this->assertStringContainsString("bundlePolicy: 'balanced'", $html);
+        $this->assertStringNotContainsString("bundlePolicy: 'max-bundle'", $html);
+        $this->assertStringContainsString("\\.local( \\d+ typ host)/gm", $html);
+        $this->assertStringContainsString("sdp: (e) => { if (e.originator === 'local') e.sdp = listenSdpForFreeswitch(e.sdp); }", $html);
 
         // Classic listening is still wired as the fallback.
         $this->assertStringContainsString(
