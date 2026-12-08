@@ -9,7 +9,7 @@ use Tests\TestCase;
 
 /**
  * Admin client list: Account shows name + phone (most clients have no email);
- * a client under the super admin shows "Direct Account / No reseller".
+ * a client under the super admin shows a muted "Direct Client / No reseller".
  */
 class ClientListColumnsTest extends TestCase
 {
@@ -54,13 +54,14 @@ class ClientListColumnsTest extends TestCase
         $this->assertMatchesRegularExpression('#>No Phone</p>\s*<p[^>]*>np@example\.test</p>#', $this->clientList());
     }
 
-    public function test_direct_client_shows_direct_account_and_no_reseller(): void
+    public function test_direct_client_shows_muted_direct_client_and_no_reseller(): void
     {
         $this->client(['parent_id' => $this->admin->id]);
 
         $html = $this->clientList();
-        $this->assertStringContainsString('Direct Account', $html);
-        $this->assertStringContainsString('No reseller', $html);
+        // Muted grey, not the indigo used for links: there is no reseller to open.
+        $this->assertMatchesRegularExpression('#<p class="[^"]*text-gray-400[^"]*"[^>]*>\s*<span[^>]*></span>Direct Client</p>\s*<p[^>]*italic[^>]*>No reseller</p>#', $html);
+        $this->assertStringNotContainsString('Direct Account', $html);
     }
 
     public function test_reseller_client_still_shows_its_reseller(): void

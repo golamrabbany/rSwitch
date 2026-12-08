@@ -256,8 +256,8 @@
                         @if($roleFilter === 'client')
                             <td class="px-3 py-2">
                                 @if($user->parent && $user->parent->isSuperAdmin())
-                                    <p class="inline-flex items-center gap-1 text-sm font-medium text-indigo-600"><span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>Direct Account</p>
-                                    <p class="text-xs text-gray-400">No reseller</p>
+                                    <p class="inline-flex items-center gap-1.5 text-sm text-gray-400 select-none cursor-default" title="This client belongs to no reseller"><span class="w-1.5 h-1.5 rounded-full border border-gray-300"></span>Direct Client</p>
+                                    <p class="text-xs text-gray-300 italic">No reseller</p>
                                 @elseif($user->parent)
                                     <a href="{{ route('admin.users.show', $user->parent) }}" class="block">
                                         <p class="text-sm font-medium text-gray-800 hover:text-indigo-600">{{ $user->parent->name }}</p>
