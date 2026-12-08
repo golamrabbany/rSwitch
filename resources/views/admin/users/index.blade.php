@@ -240,7 +240,7 @@
                         <td class="px-3 py-2">
                             <a href="{{ route('admin.users.show', $user) }}" class="block">
                                 <p class="font-semibold text-gray-800 group-hover:text-indigo-600 transition-colors">{{ $user->name }}</p>
-                                <p class="text-xs text-gray-400 mt-0.5">{{ $user->email }}</p>
+                                <p class="text-xs text-gray-400 mt-0.5 tabular-nums">{{ $user->isClient() ? ($user->phone ?: $user->email) : $user->email }}</p>
                             </a>
                         </td>
                         @if($roleFilter === 'reseller')
@@ -256,7 +256,8 @@
                         @if($roleFilter === 'client')
                             <td class="px-3 py-2">
                                 @if($user->parent && $user->parent->isSuperAdmin())
-                                    <span class="inline-flex items-center gap-1 text-xs font-medium text-indigo-600"><span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>Direct</span>
+                                    <p class="inline-flex items-center gap-1 text-sm font-medium text-indigo-600"><span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>Direct Account</p>
+                                    <p class="text-xs text-gray-400">No reseller</p>
                                 @elseif($user->parent)
                                     <a href="{{ route('admin.users.show', $user->parent) }}" class="block">
                                         <p class="text-sm font-medium text-gray-800 hover:text-indigo-600">{{ $user->parent->name }}</p>
