@@ -35,6 +35,18 @@ class EslApi:
         finally:
             self._close()
 
+    def batch(self, commands: list[str]) -> list[str]:
+        """Run API commands in order over ONE connection; return their reply bodies."""
+        for command in commands:
+            self._check(command)
+        if not commands:
+            return []
+        try:
+            self._open()
+            return [self._api(command) for command in commands]
+        finally:
+            self._close()
+
     def kill(self, uuids: list[str], cause: str = "ALLOTTED_TIMEOUT") -> int:
         """`uuid_kill` each call over ONE connection; return how many FreeSWITCH confirmed."""
         if not _CAUSE.fullmatch(cause):

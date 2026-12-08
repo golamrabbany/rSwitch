@@ -85,3 +85,23 @@ def test_auth_failure_raises(fs):
 def test_unsafe_uuid_is_not_sent(fs):
     assert EslApi("127.0.0.1", fs.port, "ClueCon").kill(["u1 NORMAL_CLEARING", ""]) == 0
     assert fs.commands == []
+
+
+# --- batch: many API commands over one connection (media watchdog) ---------------
+
+def test_batch_runs_commands_in_order_over_one_connection(fs):
+    replies = EslApi("127.0.0.1", fs.port, "ClueCon").batch(["uuid_kill u1 X", "uuid_kill nope X", "uuid_kill u2 X"])
+    assert replies == ["+OK\n", "-ERR No such channel!\n", "+OK\n"]
+    assert fs.commands == ["uuid_kill u1 X", "uuid_kill nope X", "uuid_kill u2 X"]
+    assert fs.connections == 1
+
+
+def test_batch_of_nothing_opens_no_connection(fs):
+    assert EslApi("127.0.0.1", fs.port, "ClueCon").batch([]) == []
+    assert fs.connections == 0
+
+
+def test_batch_refuses_multiline_commands_before_connecting(fs):
+    with pytest.raises(ValueError):
+        EslApi("127.0.0.1", fs.port, "ClueCon").batch(["status", "uuid_kill u1\n\napi shutdown"])
+    assert fs.connections == 0

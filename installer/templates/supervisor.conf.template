@@ -98,3 +98,23 @@ stdout_logfile_backups=3
 
 [group:rswitch]
 programs=rswitch-worker,rswitch-webhook-worker,rswitch-scheduler,rswitch-api,rswitch-celery,rswitch-celery-beat
+
+; Media watchdog: hangs up answered calls where one side sent < 2 RTP packets/s for
+; 5 minutes (dialler trickle defeats FreeSWITCH's zero-packet rtp-timeout). Talks to
+; FreeSWITCH over ESL only; restarting it never touches a call.
+; LOG ONLY until "--enforce" is added to the command ("WOULD CUT" lines in its log).
+; Deliberately NOT in [group:rswitch]: changing a group's members makes
+; `supervisorctl update` restart the whole group, i.e. rswitch-api, which corrupts
+; in-flight CDRs on FreeSWITCH.
+[program:rswitch-media-watchdog]
+command={{INSTALL_DIR}}/python-services/venv/bin/python -m monitoring.media_watchdog
+directory={{INSTALL_DIR}}/python-services
+environment=PYTHONPATH="{{INSTALL_DIR}}/python-services"
+user=www-data
+autostart=true
+autorestart=true
+redirect_stderr=true
+stdout_logfile=/var/log/rswitch-media-watchdog.log
+stdout_logfile_maxbytes=10MB
+stdout_logfile_backups=5
+stopwaitsecs=5
