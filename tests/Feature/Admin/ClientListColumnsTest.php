@@ -60,7 +60,8 @@ class ClientListColumnsTest extends TestCase
 
         $html = $this->clientList();
         // Muted grey, not the indigo used for links: there is no reseller to open.
-        $this->assertMatchesRegularExpression('#<p class="[^"]*text-gray-400[^"]*"[^>]*>\s*<span[^>]*></span>Direct Client</p>\s*<p[^>]*italic[^>]*>No reseller</p>#', $html);
+        // Plain muted text: no dot, which would read like the Status column's bullets.
+        $this->assertMatchesRegularExpression('#<p class="[^"]*text-gray-400[^"]*"[^>]*>Direct Client</p>\s*<p[^>]*>No reseller</p>#', $html);
         $this->assertStringNotContainsString('Direct Account', $html);
     }
 
