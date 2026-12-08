@@ -150,9 +150,8 @@ class TransitCallHandler:
         await agi.set_variable("ROUTE_CLI_NUM", cli_num)
         await agi.set_variable("CDR_UUID", cdr_uuid)
 
-        # Max duration for transit calls — 4 hours cap (no balance-based limit)
-        await agi.set_variable("RSWITCH_MAX_DURATION", "14400")
-        await agi.verbose(f"rSwitch: Transit max_duration=14400s (4h cap)")
+        # No balance-based limit: transit calls get the global ceiling
+        # (settings.max_call_seconds), applied by flows._apply_call_cap.
 
         await agi.verbose(
             f"rSwitch: Transit {extension} via {primary.trunk_name} "

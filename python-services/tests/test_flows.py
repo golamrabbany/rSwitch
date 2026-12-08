@@ -383,18 +383,56 @@ async def test_absolute_timeout_applies_to_internal_and_inbound_too(handlers):
 
 
 @pytest.mark.parametrize("bad", ["", "0", "-5", "abc", "12; hangup"])
-async def test_unusable_absolute_timeout_is_not_scheduled(handlers, bad):
+async def test_unusable_absolute_timeout_falls_back_to_the_ceiling(handlers, bad):
     handlers["outbound"].sets = outbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": bad})
     conn = FakeConn(["SUCCESS"])
     await flows.run_outbound(conn, None)
-    assert "sched_hangup" not in conn.apps()
+    assert [e for e in conn.executed if e[0] == "sched_hangup"] == [("sched_hangup", "+7200 ALLOTTED_TIMEOUT")]
 
 
-async def test_no_cap_when_handler_sets_none(handlers):
+# --- maximum call duration (every call) ---------------------------------------
+# Postpaid, inbound and transit calls had no cap: a dialler that stops sending
+# audio but never hangs up kept a call open and billing for hours (RG, 8 Dec
+# 2026: 113 min one-way). 7 days of RG data: 1 of 66,655 answered calls > 2 h.
+
+async def test_postpaid_call_gets_the_two_hour_ceiling(handlers):
     handlers["outbound"].sets = outbound_route()
     conn = FakeConn(["SUCCESS"])
     await flows.run_outbound(conn, None)
+    assert ("sched_hangup", "+7200 ALLOTTED_TIMEOUT") in conn.executed
+    assert conn.apps().index("sched_hangup") < conn.apps().index("bridge")
+
+
+async def test_inbound_and_transit_calls_get_the_ceiling(handlers):
+    handlers["inbound"].sets = inbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_inbound(conn, None)
+    assert ("sched_hangup", "+7200 ALLOTTED_TIMEOUT") in conn.executed
+
+
+async def test_prepaid_cap_above_the_ceiling_is_cut_to_the_ceiling(handlers):
+    handlers["outbound"].sets = outbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": "14400"})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert [e for e in conn.executed if e[0] == "sched_hangup"] == [("sched_hangup", "+7200 ALLOTTED_TIMEOUT")]
+
+
+async def test_ceiling_comes_from_settings_and_zero_turns_it_off(handlers, monkeypatch):
+    monkeypatch.setattr(flows.get_settings(), "max_call_seconds", 3600)
+    handlers["outbound"].sets = outbound_route()
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert ("sched_hangup", "+3600 ALLOTTED_TIMEOUT") in conn.executed
+
+    monkeypatch.setattr(flows.get_settings(), "max_call_seconds", 0)
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
     assert "sched_hangup" not in conn.apps()
+
+    handlers["outbound"].sets = outbound_route(**{"CHANNEL(ABSOLUTE_TIMEOUT)": "300"})
+    conn = FakeConn(["SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert ("sched_hangup", "+300 ALLOTTED_TIMEOUT") in conn.executed
 
 
 # --- inbound caller-ID rewrite --------------------------------------------------

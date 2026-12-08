@@ -346,20 +346,26 @@ async def _failure_cause(conn) -> str:
 
 
 async def _apply_call_cap(conn) -> None:
-    """Enforce the handler's CHANNEL(ABSOLUTE_TIMEOUT) (the prepaid credit cap).
+    """Schedule the call's hangup timer: the lower of the handler's
+    CHANNEL(ABSOLUTE_TIMEOUT) (the prepaid credit cap) and the ceiling every call
+    gets (settings.max_call_seconds; 0 = none).
 
     Under AGI, set_variable("CHANNEL(ABSOLUTE_TIMEOUT)", n) set Asterisk's own
     channel timer: hang up n seconds from now. ESL set_variable is local, so the
     timer is scheduled here, once, before the first dial; failover does not
     reset it, exactly as with Asterisk.
     """
+    caps = []
+    ceiling = get_settings().max_call_seconds
+    if ceiling > 0:
+        caps.append(ceiling)
     raw = await _var(conn, "CHANNEL(ABSOLUTE_TIMEOUT)")
-    if not raw:
-        return
-    if not raw.isdecimal() or int(raw) <= 0:
+    if raw.isdecimal() and int(raw) > 0:
+        caps.append(int(raw))
+    elif raw:
         logger.warning(f"{conn.get_unique_id()}: ignoring unusable ABSOLUTE_TIMEOUT {raw!r}")
-        return
-    await conn.execute("sched_hangup", f"+{int(raw)} ALLOTTED_TIMEOUT")
+    if caps:
+        await conn.execute("sched_hangup", f"+{min(caps)} ALLOTTED_TIMEOUT")
 
 
 async def _maybe_record(conn) -> None:

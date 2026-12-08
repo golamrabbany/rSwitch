@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     listen_stream_secret: str = ""
     engine_ws_base: str = "ws://127.0.0.1:8001"
 
+    # Longest any call may last, in seconds (env MAX_CALL_SECONDS); 0 = no limit.
+    # Prepaid calls get the lower of this and what the balance pays for.
+    max_call_seconds: int = 7200
+
     # App
     debug: bool = False
     log_level: str = "info"
