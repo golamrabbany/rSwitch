@@ -128,7 +128,7 @@
                             </div>
                             <div class="form-group md:col-span-2">
                                 <label class="form-label">Email <span class="text-gray-400 font-normal">(optional)</span></label>
-                                <input type="email" name="email" value="{{ old('email') }}" class="form-input" placeholder="user@example.com">
+                                <input type="email" name="email" value="{{ old('email') }}" class="form-input" placeholder="email@companyname.com">
                                 <p class="form-hint">For OTP, password reset, and email notifications. Leave blank if not available.</p>
                                 <x-input-error :messages="$errors->get('email')" class="mt-2" />
                             </div>

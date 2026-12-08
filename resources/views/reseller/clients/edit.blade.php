@@ -48,7 +48,7 @@
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Username / Email</label>
-                                <input type="email" name="email" value="{{ old('email', $client->email) }}" required class="form-input">
+                                <input type="email" name="email" value="{{ old('email', $client->email) }}" required class="form-input" placeholder="email@companyname.com">
                                 <p class="form-hint">Used as login username</p>
                                 <x-input-error :messages="$errors->get('email')" class="mt-2" />
                             </div>
