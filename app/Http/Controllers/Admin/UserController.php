@@ -18,7 +18,10 @@ class UserController extends Controller
     public function index(Request $request)
     {
         $authUser = auth()->user();
-        $query = User::with('parent', 'rateGroup', 'kycProfile.reviewer')
+        $query = User::with([
+                'parent', 'rateGroup', 'kycProfile.reviewer',
+                'sipAccounts' => fn ($q) => $q->select('id', 'user_id', 'username')->orderBy('username'),
+            ])
             ->withCount(['children', 'sipAccounts'])
             ->selectSub(
                 "SELECT COUNT(*) FROM sip_accounts WHERE user_id = users.id OR user_id IN (SELECT id FROM users AS c WHERE c.parent_id = users.id)",

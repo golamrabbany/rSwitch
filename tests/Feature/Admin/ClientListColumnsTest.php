@@ -8,7 +8,7 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Admin client list: Account shows name + phone (most clients have no email);
+ * Admin client list: Account shows name + SIP account (+N more when several);
  * a client under the super admin shows a muted "Direct Client / No reseller".
  */
 class ClientListColumnsTest extends TestCase
@@ -40,18 +40,38 @@ class ClientListColumnsTest extends TestCase
         return $this->actingAs($this->admin)->get(route('admin.users.index', ['role' => 'client']))->assertOk()->getContent();
     }
 
-    public function test_account_shows_name_and_phone(): void
+    private function sip(User $u, string $username): void
     {
-        $this->client(['parent_id' => $this->admin->id, 'name' => 'Md. Test Name', 'phone' => '01359877620', 'email' => null]);
-
-        $this->assertMatchesRegularExpression('#>Md\. Test Name</p>\s*<p[^>]*>01359877620</p>#', $this->clientList());
+        \App\Models\SipAccount::factory()->create(['user_id' => $u->id, 'username' => $username]);
     }
 
-    public function test_account_without_phone_falls_back_to_email(): void
+    public function test_account_shows_name_and_its_sip_account(): void
     {
-        $this->client(['parent_id' => $this->admin->id, 'name' => 'No Phone', 'phone' => null, 'email' => 'np@example.test']);
+        $c = $this->client(['parent_id' => $this->admin->id, 'name' => 'Md. Test Name', 'phone' => '01359877620']);
+        $this->sip($c, '09603215218');
 
-        $this->assertMatchesRegularExpression('#>No Phone</p>\s*<p[^>]*>np@example\.test</p>#', $this->clientList());
+        $html = $this->clientList();
+        $this->assertMatchesRegularExpression('#>Md\. Test Name</p>\s*<p[^>]*>\s*<span[^>]*>09603215218</span>\s*</p>#', $html);
+        $this->assertStringNotContainsString('01359877620', $html);
+        $this->assertStringNotContainsString('more</span>', $html);
+    }
+
+    public function test_several_sip_accounts_show_the_first_and_a_more_chip_listing_all(): void
+    {
+        $c = $this->client(['parent_id' => $this->admin->id, 'name' => 'Multi Sip']);
+        foreach (['09603100102', '09603100100', '09603100101'] as $n) {
+            $this->sip($c, $n);
+        }
+
+        $html = $this->clientList();
+        $this->assertMatchesRegularExpression('#>Multi Sip</p>\s*<p[^>]*>\s*<span[^>]*>09603100100</span>\s*<span[^>]*title="09603100100, 09603100101, 09603100102"[^>]*>\+2 more</span>#', $html);
+    }
+
+    public function test_client_without_sip_account_says_so_muted(): void
+    {
+        $this->client(['parent_id' => $this->admin->id, 'name' => 'No Sip']);
+
+        $this->assertMatchesRegularExpression('#>No Sip</p>\s*<p[^>]*text-gray-300[^>]*>No SIP account</p>#', $this->clientList());
     }
 
     public function test_direct_client_shows_muted_direct_client_and_no_reseller(): void

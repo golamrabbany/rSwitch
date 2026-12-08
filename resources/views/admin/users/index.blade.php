@@ -240,7 +240,21 @@
                         <td class="px-3 py-2">
                             <a href="{{ route('admin.users.show', $user) }}" class="block">
                                 <p class="font-semibold text-gray-800 group-hover:text-indigo-600 transition-colors">{{ $user->name }}</p>
-                                <p class="text-xs text-gray-400 mt-0.5 tabular-nums">{{ $user->isClient() ? ($user->phone ?: $user->email) : $user->email }}</p>
+                                @if($user->isClient())
+                                    @php $sips = $user->sipAccounts->pluck('username'); @endphp
+                                    @if($sips->isEmpty())
+                                        <p class="text-xs text-gray-300 mt-0.5">No SIP account</p>
+                                    @else
+                                        <p class="flex items-center gap-1.5 mt-0.5">
+                                            <span class="text-xs text-gray-500 font-mono tabular-nums">{{ $sips->first() }}</span>
+                                            @if($sips->count() > 1)
+                                                <span class="px-1.5 py-0.5 rounded-full bg-gray-100 text-xs leading-none font-medium text-gray-500" title="{{ $sips->implode(', ') }}">+{{ $sips->count() - 1 }} more</span>
+                                            @endif
+                                        </p>
+                                    @endif
+                                @else
+                                    <p class="text-xs text-gray-400 mt-0.5">{{ $user->email }}</p>
+                                @endif
                             </a>
                         </td>
                         @if($roleFilter === 'reseller')
