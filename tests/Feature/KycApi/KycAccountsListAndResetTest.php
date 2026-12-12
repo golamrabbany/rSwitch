@@ -101,4 +101,31 @@ class KycAccountsListAndResetTest extends TestCase
         $this->kyc('POST', '/api/kyc/sip-accounts/09600000000/reset-password')
             ->assertNotFound()->assertExactJson(['message' => 'SIP account not found.']);
     }
+
+    /** A SIP account an admin adds by hand to a KYC client was not created by the API: hands off. */
+    public function test_manually_added_sip_on_kyc_client_is_not_listed_or_reset(): void
+    {
+        $created = $this->provisioned();
+        $manual = SipAccount::factory()->create([
+            'user_id' => (int) $created['account']['code'], 'username' => '01888888888', 'password' => 'AdminMadeThis1',
+        ]);
+
+        $numbers = collect($this->kyc('GET', '/api/kyc/accounts')->json('data'))->pluck('number')->all();
+        $this->assertNotContains('01888888888', $numbers);
+
+        $this->kyc('POST', '/api/kyc/sip-accounts/01888888888/reset-password')->assertNotFound();
+        $this->assertSame('AdminMadeThis1', $manual->fresh()->password);
+    }
+
+    /** After a reset, a phone registered with the old password must be dropped, not left ringing. */
+    public function test_reset_drops_live_registrations(): void
+    {
+        $this->provisioned();
+        $this->mock(SipProvisioningService::class, function (MockInterface $m) {
+            $m->shouldReceive('deprovision')->once()->withArgs(fn ($sip) => $sip->username === '09603000001');
+            $m->shouldReceive('provision')->never();
+        });
+
+        $this->kyc('POST', '/api/kyc/sip-accounts/09603000001/reset-password')->assertOk();
+    }
 }

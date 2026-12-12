@@ -86,7 +86,7 @@ class KycProvisioningService
     public function resetSipPassword(string $number): string
     {
         $sip = SipAccount::where('username', $number)
-            ->whereIn('user_id', KycApiAccount::select('user_id'))
+            ->whereIn('id', DB::table('kyc_api_sip_accounts')->select('sip_account_id'))
             ->first();
 
         if ($sip === null) {
@@ -97,7 +97,11 @@ class KycProvisioningService
         $sip->update(['password' => $secret]);
 
         try {
-            $this->provisioning->provision($sip); // flush + reload so the old password stops working
+            // deprovision() = flush the cached directory entry AND drop live registrations, so a
+            // phone still registered with the old password stops receiving calls now, not at
+            // registration expiry. The account stays active: FreeSWITCH re-reads it on the next
+            // REGISTER, which only succeeds with the new password.
+            $this->provisioning->deprovision($sip);
         } catch (\Throwable $e) {
             Log::error('kyc_api.provision_failed', ['numbers' => [$number], 'error' => $e->getMessage()]);
         }
@@ -118,7 +122,7 @@ class KycProvisioningService
             ->unique('user_id')->pluck('source', 'user_id');
 
         return SipAccount::query()
-            ->whereIn('user_id', $sources->keys())
+            ->whereIn('id', DB::table('kyc_api_sip_accounts')->select('sip_account_id'))
             ->with('user:id,name,username')
             ->orderByDesc('id')
             ->get(['id', 'user_id', 'username', 'last_registered_ip', 'created_at'])
@@ -185,12 +189,17 @@ class KycProvisioningService
             ]);
         }
 
-        KycApiAccount::create([
+        $record = KycApiAccount::create([
             'reference' => $v['reference'],
             'user_id'   => $user->id,
             'nid'       => $v['nid'],
             'source'    => $v['source'] ?? null,
         ]);
+        DB::table('kyc_api_sip_accounts')->insert(array_map(fn (SipAccount $s) => [
+            'sip_account_id'     => $s->id,
+            'kyc_api_account_id' => $record->id,
+            'created_at'         => now(),
+        ], $sips));
 
         return [$user, $isNew, $password, $sips];
     }
