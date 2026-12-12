@@ -328,4 +328,16 @@ class KycCreateAccountTest extends TestCase
             ->assertExactJson(['message' => 'This customer\'s billing account is not active.']);
         $this->assertSame(1, SipAccount::count());
     }
+
+    public function test_created_account_records_api_user(): void
+    {
+        $this->create($this->payload(1))->assertCreated();
+
+        $this->assertSame(
+            $this->kycClient->id,
+            (int) \Illuminate\Support\Facades\DB::table('kyc_api_accounts')->where('reference', 'kyc-1')->value('kyc_api_client_id')
+        );
+        $audit = \App\Models\AuditLog::where('action', 'kyc_api.account_created')->latest('id')->first();
+        $this->assertSame('KYC portal', $audit->new_values['api_user'] ?? null);
+    }
 }

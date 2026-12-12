@@ -4,6 +4,7 @@ namespace App\Services\KycApi;
 
 use App\Models\AuditLog;
 use App\Models\KycApiAccount;
+use App\Models\KycApiClient;
 use App\Models\KycProfile;
 use App\Models\SipAccount;
 use App\Models\User;
@@ -83,6 +84,7 @@ class KycProvisioningService
             'numbers'    => array_map(fn (SipAccount $s) => $s->username, $sips),
             'new_client' => $isNew,
             'source'     => $v['source'] ?? null,
+            'api_user'   => $this->apiUser()?->name,
         ]);
 
         return $body;
@@ -223,6 +225,7 @@ class KycProvisioningService
         $record = KycApiAccount::create([
             'reference' => $v['reference'],
             'user_id'   => $user->id,
+            'kyc_api_client_id' => $this->apiUser()?->id,
             'nid'       => $v['nid'],
             'source'    => $v['source'] ?? null,
         ]);
@@ -325,6 +328,14 @@ class KycProvisioningService
         }
 
         return [$user, $password];
+    }
+
+    /** The API user the gate resolved for this request (null outside an API request). */
+    private function apiUser(): ?KycApiClient
+    {
+        $client = request()->attributes->get('kyc_api_client');
+
+        return $client instanceof KycApiClient ? $client : null;
     }
 
     /**

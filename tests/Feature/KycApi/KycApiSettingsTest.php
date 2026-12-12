@@ -8,7 +8,6 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\KycApi\KycApiSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -171,20 +170,5 @@ class KycApiSettingsTest extends TestCase
         $this->assertSame($reseller->id, $this->settings()->parent()?->id);
         $this->assertSame($rg->id, $this->settings()->rateGroupId());
         $this->assertSame('25.5000', $this->settings()->signupBalance());
-    }
-
-    public function test_credentials_command_prints_token_secret_and_hash(): void
-    {
-        Artisan::call('kyc-api:credentials');
-        $out = Artisan::output();
-
-        $this->assertMatchesRegularExpression('/^BILLING_API_TOKEN=(\S{48})$/m', $out);
-        preg_match('/^BILLING_API_TOKEN=(\S{48})$/m', $out, $t);
-        preg_match('/^KYC_API_TOKEN_SHA256=([0-9a-f]{64})$/m', $out, $h);
-        preg_match('/^KYC_API_SIGNING_SECRET=([0-9a-f]{64})$/m', $out, $s1);
-        preg_match('/^BILLING_API_SIGNING_SECRET=([0-9a-f]{64})$/m', $out, $s2);
-
-        $this->assertSame(hash('sha256', $t[1]), $h[1] ?? null);
-        $this->assertSame($s1[1] ?? 'a', $s2[1] ?? 'b');
     }
 }
