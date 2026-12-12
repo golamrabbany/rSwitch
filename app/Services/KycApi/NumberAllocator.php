@@ -25,7 +25,7 @@ class NumberAllocator
      * Inbound calls are matched against SIP usernames BEFORE DIDs, so a SIP account named like an
      * existing number would take that number's calls.
      *
-     * @return array<string, true>
+     * @return array<string, string> number => why it is taken: 'sip_account' (wins) or 'did'
      */
     public function taken(array $numbers): array
     {
@@ -39,13 +39,30 @@ class NumberAllocator
 
         $taken = [];
         foreach (SipAccount::whereIn('username', array_keys($variants))->pluck('username') as $u) {
-            $taken[$variants[$u]] = true;
+            $taken[$variants[$u]] = 'sip_account';
         }
         foreach (Did::whereIn('number', array_keys($variants))->pluck('number') as $didNumber) {
-            $taken[$variants[$didNumber]] = true;
+            $taken[$variants[$didNumber]] ??= 'did';
         }
 
         return $taken;
+    }
+
+    /**
+     * Availability of each number, in the order given: null when free, otherwise why not —
+     * 'sip_account', 'did', or 'outside_range' (the reseller's SIP ranges).
+     *
+     * @return array<string, ?string>
+     */
+    public function status(array $numbers, ?array $ranges): array
+    {
+        $taken = $this->taken($numbers);
+        $out = [];
+        foreach ($numbers as $n) {
+            $out[$n] = $taken[$n] ?? ($this->inRanges($n, $ranges) ? null : 'outside_range');
+        }
+
+        return $out;
     }
 
     /** The forms a Bangladesh number may be stored in (SIP usernames and DIDs). */
@@ -64,33 +81,45 @@ class NumberAllocator
         return $this->rangeOf($number, $ranges) !== null;
     }
 
-    /**
-     * First free number >= $from (same width), skipping $exclude, staying inside the range that
-     * contains $from, giving up after config('kyc_api.next_number_search_cap') candidates.
-     */
+    /** First free number >= $from (see freeNumbers), or null. */
     public function nextFree(string $from, ?array $ranges = null, array $exclude = []): ?string
+    {
+        return $this->freeNumbers($from, $ranges, 1, $exclude)[0] ?? null;
+    }
+
+    /**
+     * Up to $limit free numbers >= $from (same width), skipping $exclude, staying inside the range
+     * that contains $from, looking at no more than config('kyc_api.next_number_search_cap')
+     * candidates. Empty when $from is outside the ranges.
+     *
+     * @return list<string>
+     */
+    public function freeNumbers(string $from, ?array $ranges, int $limit, array $exclude = []): array
     {
         $end = null;
         if (! empty($ranges)) {
             $range = $this->rangeOf($from, $ranges);
             if ($range === null) {
-                return null;
+                return [];
             }
             $end = (string) $range['end'];
         }
 
         $cap = (int) config('kyc_api.next_number_search_cap', 10000);
         $width = strlen($from);
+        $leadingZero = str_starts_with($from, '0'); // 0999… + 1 = 1000…: same width, but not a 0… number any more
         $exclude = array_flip($exclude);
         $candidate = $from;
         $checked = 0;
+        $found = [];
 
-        while (true) {
+        while (count($found) < $limit) {
             // Next batch of candidates, then one query for which of them are taken.
             $batch = [];
             while (count($batch) < self::BATCH
                 && $checked < $cap
                 && strlen($candidate) === $width                       // 0999 + 1 overflowed the width
+                && (! $leadingZero || $candidate[0] === '0')          // lost the leading zero
                 && ($end === null || strcmp($candidate, $end) <= 0)) {  // left the range
                 $batch[] = $candidate;
                 $checked++;
@@ -98,20 +127,25 @@ class NumberAllocator
             }
 
             if ($batch === []) {
-                return null;
+                break;
             }
 
             $taken = $this->taken($batch);
             foreach ($batch as $n) {
                 if (! isset($taken[$n]) && ! isset($exclude[$n])) {
-                    return $n;
+                    $found[] = $n;
+                    if (count($found) === $limit) {
+                        break 2;
+                    }
                 }
             }
 
             if (count($batch) < self::BATCH) {
-                return null; // stopped early: cap, width or range end reached
+                break; // stopped early: cap, width or range end reached
             }
         }
+
+        return $found;
     }
 
     private function rangeOf(string $number, array $ranges): ?array

@@ -201,7 +201,7 @@ curl -s "$API/kyc/numbers/09603000001" \
 </div></section>
 
 <section class="band" id="endpoints"><div class="wrap">
- <h2>Five endpoints, all under /api/kyc</h2>
+ <h2>Eight endpoints, all under /api/kyc</h2>
  <p class="small">Numbers, NIDs and names below are examples.</p>
 
  <div class="ep" id="create">
@@ -258,8 +258,9 @@ curl -s "$API/kyc/numbers/09603000001" \
  <div class="two">
   <div class="ep">
    <h3><span class="m g">GET</span><code>/kyc/numbers/{number}</code></h3>
-   <p>Taken means held by any SIP account or used as a DID, in any of the forms <code>0…</code>, <code>880…</code>, <code>+880…</code>.</p>
-   <pre><code>200  { "number": "09603000001", "free": false }</code></pre>
+   <p>Free, or why not. <code>reason</code> is <code>sip_account</code> (held by a SIP account), <code>did</code> (used as a DID) — both in any of the forms <code>0…</code>, <code>880…</code>, <code>+880…</code> — or <code>outside_range</code> (not in the reseller's SIP ranges).</p>
+   <pre><code>200  { "number": "09603000001", "free": false, "reason": "sip_account" }
+200  { "number": "09603000002", "free": true,  "reason": null }</code></pre>
   </div>
   <div class="ep">
    <h3><span class="m g">GET</span><code>/kyc/numbers/next?from=</code></h3>
@@ -267,6 +268,34 @@ curl -s "$API/kyc/numbers/09603000001" \
    <pre><code>200  { "number": "09603000003" }
 404  { "message": "No free number found after 09603000001." }</code></pre>
   </div>
+ </div>
+
+ <div class="two">
+  <div class="ep">
+   <h3><span class="m">POST</span><code>/kyc/numbers/check</code></h3>
+   <p>Check up to 50 numbers in one call, for a customer asking for several. Numbers are strings (an integer would lose the leading zero) and must not repeat. Answers come back in the order sent, with the same <code>reason</code> values.</p>
+   <div class="cb"><button type="button" data-copy>Copy</button><pre><code>{ "numbers": ["09603000001", "09603000002", "09604000001"] }
+
+200  { "data": [
+  { "number": "09603000001", "free": true,  "reason": null },
+  { "number": "09603000002", "free": false, "reason": "did" },
+  { "number": "09604000001", "free": false, "reason": "outside_range" }
+] }
+422  { "message": "…", "errors": { "numbers.1": ["…"] } }</code></pre></div>
+  </div>
+  <div class="ep">
+   <h3><span class="m g">GET</span><code>/kyc/numbers/available?from=&amp;count=</code></h3>
+   <p>The next free numbers at or after <code>from</code>, for a pick-list: <code>count</code> 1–50, default 10. Same length and leading zero as <code>from</code>, inside the reseller's range that holds <code>from</code>; fewer (or none) when the range ends first.</p>
+   <pre><code>200  { "data": ["09603000001", "09603000003", "09603000006"] }
+422  { "message": "Number 09604000001 is outside the allowed range." }</code></pre>
+  </div>
+ </div>
+
+ <div class="ep">
+  <h3><span class="m g">GET</span><code>/kyc/numbers/ranges</code></h3>
+  <p>The SIP number ranges KYC numbers must fall in. <code>limited: false</code> with no ranges means any number is allowed (direct clients, or a reseller without ranges).</p>
+  <pre><code>200  { "limited": true,  "ranges": [ { "start": "09603000001", "end": "09603099999" } ] }
+200  { "limited": false, "ranges": [] }</code></pre>
  </div>
 
  <div class="ep">

@@ -42,5 +42,8 @@ Route::prefix('kyc')->middleware(['kyc.api', 'throttle:kyc-api'])->group(functio
     Route::post('accounts', [Kyc\AccountController::class, 'store']);
     Route::post('sip-accounts/{number}/reset-password', [Kyc\SipPasswordController::class, 'reset'])->where('number', '[0-9]{6,20}');
     Route::get('numbers/next', [Kyc\NumberController::class, 'next']);
+    Route::get('numbers/available', [Kyc\NumberController::class, 'available']);
+    Route::get('numbers/ranges', [Kyc\NumberController::class, 'ranges']);
+    Route::post('numbers/check', [Kyc\NumberController::class, 'check']);
     Route::get('numbers/{number}', [Kyc\NumberController::class, 'show'])->where('number', '[0-9]{6,20}');
 });

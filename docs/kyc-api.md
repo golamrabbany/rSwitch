@@ -21,7 +21,10 @@ API users are only for this API: they live in `kyc_api_clients`, not `users`, an
 |---|---|
 | `POST /accounts` | Create client + SIP accounts (or add SIPs to a known NID). Passwords returned once. Needs `Idempotency-Key`. |
 | `POST /sip-accounts/{number}/reset-password` | New SIP password (returned once); drops live registrations. Only for SIPs the API created. |
-| `GET /numbers/{number}` | `{number, free}` — taken = held by any SIP account or used as a DID. |
+| `GET /numbers/{number}` | `{number, free, reason}` — reason `sip_account`, `did` (any BD form) or `outside_range`; null when free. |
+| `POST /numbers/check` | `{"numbers": [...]}` up to 50 strings, no repeats → `{data: [{number, free, reason}]}` in the order sent. |
+| `GET /numbers/available?from=&count=` | Up to `count` (1-50, default 10) free numbers ≥ `from`, same width and leading zero, inside the reseller range holding `from` (422 if outside). |
+| `GET /numbers/ranges` | `{limited, ranges: [{start, end}]}` — the reseller's SIP ranges; none = no limit (direct clients). |
 | `GET /numbers/next?from=` | First free number ≥ `from`, same width, inside the reseller's SIP ranges if it has any (no limit for direct clients). |
 | `GET /accounts` | SIP accounts the API created. Never contains passwords. |
 
