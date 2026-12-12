@@ -110,4 +110,15 @@ class KycNumbersTest extends TestCase
         }
         $this->assertSame('09603000004', app(NumberAllocator::class)->nextFree('09603000001'));
     }
+
+    /** Final review minor #2 (upgraded): an old SIP stored as 880X takes the 0X number's inbound calls. */
+    public function test_sip_username_in_another_bd_format_counts_as_taken(): void
+    {
+        $this->take('8809603000001', '+8809603000002');
+
+        $a = app(NumberAllocator::class);
+        $this->assertFalse($a->isFree('09603000001'));
+        $this->assertFalse($a->isFree('09603000002'));
+        $this->assertSame('09603000003', $a->nextFree('09603000001'));
+    }
 }

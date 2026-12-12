@@ -35,28 +35,49 @@ class KycProvisioningService
 
     /**
      * @param  array  $v  validated CreateKycAccountRequest data
+     * @param  string|null  $idempotencyKey  when given, the reply is stored under this key IN THE SAME
+     *                                       transaction as the accounts, so a crash after commit can
+     *                                       never leave accounts whose passwords nobody can retrieve
      * @return array{account: array{code: string, login: string, password: ?string}, sip_accounts: array<int, array{number: string, secret: string}>}
      *
      * @throws KycApiException
      */
-    public function provision(array $v): array
+    public function provision(array $v, ?string $idempotencyKey = null): array
     {
-        // Two approvals racing for the same number (or username) lose on the unique index; retry.
-        for ($attempt = 1; ; $attempt++) {
-            try {
-                [$user, $isNew, $password, $sips] = DB::transaction(fn () => $this->createRecords($v));
-                break;
-            } catch (UniqueConstraintViolationException $e) {
-                if ($attempt >= self::MAX_ATTEMPTS) {
-                    throw new KycApiException('Could not reserve the numbers, please try again.', 409);
-                }
-            }
+        // One approval per customer (NID) at a time: the SIP cap and "reuse the client for a known
+        // NID" are read-then-write, and two simultaneous approvals would both pass the check.
+        $lock = 'kycapi:nid:' . $v['nid'];
+        $got = DB::selectOne('SELECT GET_LOCK(?, ?) AS ok', [$lock, (int) config('kyc_api.nid_lock_seconds', 10)]);
+        if ((int) ($got->ok ?? 0) !== 1) {
+            throw new KycApiException('This customer is being processed, try again shortly.', 409);
         }
 
-        $this->pushToSwitch($sips);
+        try {
+            // Two approvals racing for the same number (or username) lose on the unique index; retry.
+            for ($attempt = 1; ; $attempt++) {
+                try {
+                    [$user, $isNew, $body, $sips] = DB::transaction(function () use ($v, $idempotencyKey) {
+                        [$user, $isNew, $password, $sips] = $this->createRecords($v);
+                        $body = $this->responseBody($user, $password, $sips);
+                        if ($idempotencyKey !== null) {
+                            app(IdempotencyGuard::class)->complete($idempotencyKey, 201, $body);
+                        }
 
-        // From here on nothing may fail the request: the accounts are committed, and a failure
-        // would release the idempotency key and lose the passwords the KYC portal must email.
+                        return [$user, $isNew, $body, $sips];
+                    });
+                    break;
+                } catch (UniqueConstraintViolationException $e) {
+                    if ($attempt >= self::MAX_ATTEMPTS) {
+                        throw new KycApiException('Could not reserve the numbers, please try again.', 409);
+                    }
+                }
+            }
+        } finally {
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS ok', [$lock]);
+        }
+
+        // Committed, reply stored. Nothing below may fail the request.
+        $this->pushToSwitch($sips);
         $this->audit('kyc_api.account_created', $user, [
             'reference'  => $v['reference'],
             'numbers'    => array_map(fn (SipAccount $s) => $s->username, $sips),
@@ -64,6 +85,12 @@ class KycProvisioningService
             'source'     => $v['source'] ?? null,
         ]);
 
+        return $body;
+    }
+
+    /** @param  SipAccount[]  $sips */
+    private function responseBody(User $user, ?string $password, array $sips): array
+    {
         return [
             'account' => [
                 'code'     => (string) $user->id,
@@ -157,8 +184,12 @@ class KycProvisioningService
         // Existing customer = a client THIS API created for the same NID.
         $userId = KycApiAccount::where('nid', $v['nid'])->orderBy('id')->value('user_id');
         $user = $userId ? User::whereKey($userId)->lockForUpdate()->first() : null;
+        if ($user !== null && $user->status !== 'active') {
+            throw new KycApiException("This customer's billing account is not active.", 409);
+        }
 
-        $have = $user ? SipAccount::where('user_id', $user->id)->count() : 0;
+        // Locking read: sees SIPs committed by an approval that finished while we waited.
+        $have = $user ? SipAccount::where('user_id', $user->id)->lockForUpdate()->count() : 0;
         if ($have + count($requested) > $max) {
             throw new KycApiException("This customer already has {$have} of {$max} SIP accounts.", 422);
         }

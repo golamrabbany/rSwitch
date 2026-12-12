@@ -21,4 +21,6 @@ return [
     'idempotency_ttl_hours'       => 24,
     'in_progress_stale_minutes'   => 10,
     'next_number_search_cap'      => 10000,
+    // Seconds to wait for another approval of the same NID to finish.
+    'nid_lock_seconds'            => 10,
 ];

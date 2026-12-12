@@ -43,7 +43,8 @@ class AccountController extends Controller
 
         try {
             $validated = app(CreateKycAccountRequest::class)->validated();
-            $body = $this->service->provision($validated);
+            // The service stores the reply under $key in the same commit as the accounts.
+            $body = $this->service->provision($validated, $key);
         } catch (ValidationException $e) {
             $this->idempotency->abandon($key);
             throw $e;
@@ -57,8 +58,6 @@ class AccountController extends Controller
 
             return response()->json(['message' => 'Could not create the account. Please try again.'], 500);
         }
-
-        $this->idempotency->complete($key, 201, $body);
 
         return response()->json($body, 201);
     }

@@ -282,4 +282,50 @@ class KycCreateAccountTest extends TestCase
             $this->assertStringNotContainsString($s['secret'], $json);
         }
     }
+
+    /** Final review #1: the reply (with passwords) must be stored in the same commit as the accounts. */
+    public function test_response_is_stored_before_any_post_commit_work(): void
+    {
+        $storedFirst = null;
+        $this->mock(SipProvisioningService::class, function (MockInterface $m) use (&$storedFirst) {
+            $m->shouldReceive('provision')->andReturnUsing(function () use (&$storedFirst) {
+                $storedFirst ??= DB::table('kyc_api_idempotency')->where('key', 'kyc-registration-1')->whereNotNull('completed_at')->exists();
+            });
+            $m->shouldReceive('reloadSwitch')->andReturnNull();
+        });
+
+        $this->create($this->payload())->assertCreated();
+
+        $this->assertTrue($storedFirst, 'the stored reply must already be committed when switch provisioning starts');
+    }
+
+    /** Final review #2: approvals for the same NID run one at a time, so the cap cannot be raced. */
+    public function test_same_nid_busy_elsewhere_gives_409_and_creates_nothing(): void
+    {
+        config(['kyc_api.nid_lock_seconds' => 1]);
+        $c = config('database.connections.mysql');
+        $other = new \PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['database']}", $c['username'], $c['password']);
+        $other->query("SELECT GET_LOCK('kycapi:nid:1990123456789', 5)")->fetchAll();
+
+        try {
+            $this->create($this->payload())
+                ->assertStatus(409)
+                ->assertExactJson(['message' => 'This customer is being processed, try again shortly.']);
+            $this->assertSame(0, SipAccount::count());
+        } finally {
+            $other->query("SELECT RELEASE_LOCK('kycapi:nid:1990123456789')")->fetchAll();
+        }
+    }
+
+    /** Final review minor #3 (upgraded): a suspended customer must not silently get new, unusable SIPs. */
+    public function test_known_nid_with_inactive_client_is_refused(): void
+    {
+        $code = $this->create($this->payload(1, ['09603000001']))->assertCreated()->json('account.code');
+        User::whereKey($code)->update(['status' => 'suspended']);
+
+        $this->create($this->payload(2, ['09603000002']))
+            ->assertStatus(409)
+            ->assertExactJson(['message' => 'This customer\'s billing account is not active.']);
+        $this->assertSame(1, SipAccount::count());
+    }
 }

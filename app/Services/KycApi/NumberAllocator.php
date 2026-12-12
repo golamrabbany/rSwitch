@@ -21,21 +21,25 @@ class NumberAllocator
     }
 
     /**
-     * Which of $numbers are taken: held by a SIP account, or used as a DID. Inbound calls are
-     * matched against SIP usernames BEFORE DIDs, so a SIP account named like someone's DID would
-     * take that DID's calls. DIDs are stored as received, so 0XXXX, 880XXXX and +880XXXX all count.
+     * Which of $numbers are taken: held by a SIP account, or used as a DID, in any Bangladesh form.
+     * Inbound calls are matched against SIP usernames BEFORE DIDs, so a SIP account named like an
+     * existing number would take that number's calls.
      *
      * @return array<string, true>
      */
     public function taken(array $numbers): array
     {
-        $taken = array_fill_keys(SipAccount::whereIn('username', $numbers)->pluck('username')->all(), true);
-
+        // SIP usernames and DIDs may both be stored as 0X, 880X or +880X: check every form.
         $variants = [];
         foreach ($numbers as $n) {
-            foreach (self::didForms($n) as $form) {
+            foreach (self::forms($n) as $form) {
                 $variants[$form] = $n;
             }
+        }
+
+        $taken = [];
+        foreach (SipAccount::whereIn('username', array_keys($variants))->pluck('username') as $u) {
+            $taken[$variants[$u]] = true;
         }
         foreach (Did::whereIn('number', array_keys($variants))->pluck('number') as $didNumber) {
             $taken[$variants[$didNumber]] = true;
@@ -44,8 +48,8 @@ class NumberAllocator
         return $taken;
     }
 
-    /** The forms a Bangladesh number may have in the dids table. */
-    private static function didForms(string $n): array
+    /** The forms a Bangladesh number may be stored in (SIP usernames and DIDs). */
+    private static function forms(string $n): array
     {
         return str_starts_with($n, '0') ? [$n, '88' . $n, '+88' . $n] : [$n, '+' . $n];
     }
