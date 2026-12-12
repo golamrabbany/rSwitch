@@ -37,11 +37,14 @@ class NumberAllocator
             }
         }
 
+        // PHP turns numeric keys ("8809…") into ints: bind strings, or MySQL casts every row and skips the index.
+        $forms = array_map('strval', array_keys($variants));
+
         $taken = [];
-        foreach (SipAccount::whereIn('username', array_keys($variants))->pluck('username') as $u) {
+        foreach (SipAccount::whereIn('username', $forms)->pluck('username') as $u) {
             $taken[$variants[$u]] = 'sip_account';
         }
-        foreach (Did::whereIn('number', array_keys($variants))->pluck('number') as $didNumber) {
+        foreach (Did::whereIn('number', $forms)->pluck('number') as $didNumber) {
             $taken[$variants[$didNumber]] ??= 'did';
         }
 

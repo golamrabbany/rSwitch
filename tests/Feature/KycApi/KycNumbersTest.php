@@ -194,6 +194,21 @@ class KycNumbersTest extends TestCase
         }
     }
 
+    public function test_lookup_binds_numbers_as_strings_so_the_index_is_used(): void
+    {
+        // PHP turns numeric array keys like "8809603000001" into ints; MySQL then casts every
+        // varchar username to a number and cannot use the unique index (3 s on 15k SIPs).
+        $bindings = [];
+        \Illuminate\Support\Facades\DB::listen(function ($q) use (&$bindings) { $bindings = array_merge($bindings, $q->bindings); });
+
+        app(NumberAllocator::class)->taken(['09603000001', '8809603000002']);
+
+        $this->assertNotEmpty($bindings);
+        foreach ($bindings as $b) {
+            $this->assertIsString($b, 'non-string binding: ' . var_export($b, true));
+        }
+    }
+
     public function test_next_requires_from(): void
     {
         $this->configureKycApi();
