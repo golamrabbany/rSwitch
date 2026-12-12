@@ -2,6 +2,7 @@
 
 namespace Tests\Concerns;
 
+use App\Models\KycApiClient;
 use App\Models\RateGroup;
 use App\Models\SystemSetting;
 use App\Models\User;
@@ -16,17 +17,19 @@ trait SignsKycApiRequests
     protected string $kycIp = '10.9.9.9';
     protected string $kycToken = 'test-token';
     protected string $kycSecret = 'test-secret';
+    protected ?KycApiClient $kycClient = null;
 
-    /** Make the API ready (secrets, IP, switch on, parent reseller, rate group). Returns the parent. */
+    /** Make the API ready (an active API user, switch on, parent reseller, rate group). Returns the parent. */
     protected function configureKycApi(array $overrides = []): User
     {
         SystemSetting::seedDefaults();
         $parent = $overrides['parent'] ?? User::factory()->reseller()->create(['status' => 'active', 'currency' => 'BDT']);
 
-        config([
-            'kyc_api.token_sha256'   => hash('sha256', $this->kycToken),
-            'kyc_api.signing_secret' => $this->kycSecret,
-            'kyc_api.allowed_ips'    => [$this->kycIp],
+        $this->kycClient = KycApiClient::create([
+            'name'           => 'KYC portal',
+            'token_sha256'   => hash('sha256', $this->kycToken),
+            'signing_secret' => $this->kycSecret,
+            'allowed_ips'    => [$this->kycIp],
         ]);
         SystemSetting::set('kyc_api_enabled', '1');
         SystemSetting::set('kyc_api_parent_id', (string) $parent->id);

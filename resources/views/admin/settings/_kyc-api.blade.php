@@ -1,21 +1,24 @@
-{{-- KYC API — business rules for accounts the KYC portal creates. Secrets + IPs are .env only. --}}
+{{-- KYC API — business rules for accounts the KYC portal creates. Callers are managed on the API users page. --}}
 @php
     $byKey = collect($items)->keyBy('key');
     $val = fn (string $k) => old("settings.{$k}", $byKey[$k]->value ?? '');
     $resellers = \App\Models\User::where('role', 'reseller')->where('status', 'active')->orderBy('name')->get(['id', 'name']);
     $rateGroups = \App\Models\RateGroup::orderBy('name')->get(['id', 'name']);
-    $envReady = config('kyc_api.token_sha256') && config('kyc_api.signing_secret') && config('kyc_api.allowed_ips');
+    $activeClients = \App\Models\KycApiClient::where('is_active', true)->count();
+    $clientsUrl = \Illuminate\Support\Facades\Route::has('admin.kyc-api-clients.index') ? route('admin.kyc-api-clients.index') : null;
     $ready = app(\App\Services\KycApi\KycApiSettings::class)->isReady();
 @endphp
 <div class="form-card-body space-y-4">
     <div class="text-sm {{ $ready ? 'text-emerald-700' : 'text-gray-600' }}">
         @if ($ready)
             The KYC API is accepting requests.
-        @elseif (! $envReady)
-            Not available: the token, signing secret or allowed IPs are missing from the server's .env
-            (run <code>php artisan kyc-api:credentials</code>).
+        @elseif ($activeClients === 0)
+            Not available: there is no active API user yet.
         @else
             Not available: switch it on and choose an active reseller and a rate group.
+        @endif
+        @if ($clientsUrl)
+            <a href="{{ $clientsUrl }}" class="ml-1 font-medium text-indigo-600 hover:text-indigo-800">Manage API users ({{ $activeClients }} active)</a>
         @endif
     </div>
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\KycApi;
 
+use App\Models\KycApiClient;
 use App\Models\RateGroup;
 use App\Models\SystemSetting;
 use App\Models\User;
@@ -9,41 +10,24 @@ use App\Models\User;
 /**
  * Everything the KYC API needs to know about its own configuration.
  *
- * Secrets + IP allowlist come from config/kyc_api.php (.env); business rules come from
- * System Settings (group "kyc_api") so an admin can change them without a deploy.
+ * Callers (token, secret, IPs) are API users in kyc_api_clients, managed in the admin panel;
+ * business rules come from System Settings (group "kyc_api"). Both change without a deploy.
  */
 class KycApiSettings
 {
-    /** Parse "1.2.3.4, 5.6.7.8" into a clean list. Used by config/kyc_api.php. */
+    /** Parse "1.2.3.4, 5.6.7.8" into a clean list. Used by config/kyc_api.php (legacy import). */
     public static function parseIpList(?string $list): array
     {
         return array_values(array_filter(array_map('trim', explode(',', (string) $list)), fn ($ip) => $ip !== ''));
     }
 
-    /** All of: secrets, IPs, master switch, an active reseller parent and an existing rate group. */
+    /** All of: master switch, an active reseller parent, an existing rate group and an active API user. */
     public function isReady(): bool
     {
-        return $this->tokenSha256() !== null
-            && $this->signingSecret() !== null
-            && $this->allowedIps() !== []
-            && (bool) SystemSetting::get('kyc_api_enabled', false)
+        return (bool) SystemSetting::get('kyc_api_enabled', false)
             && $this->parent() !== null
-            && $this->rateGroupId() !== null;
-    }
-
-    public function allowedIps(): array
-    {
-        return (array) config('kyc_api.allowed_ips', []);
-    }
-
-    public function tokenSha256(): ?string
-    {
-        return config('kyc_api.token_sha256') ?: null;
-    }
-
-    public function signingSecret(): ?string
-    {
-        return config('kyc_api.signing_secret') ?: null;
+            && $this->rateGroupId() !== null
+            && KycApiClient::where('is_active', true)->exists();
     }
 
     /** The reseller KYC clients go under, only if it is an active reseller. */

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\KycApi;
 
+use App\Models\KycApiClient;
 use App\Models\SystemSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
@@ -17,7 +18,10 @@ class KycApiMiddlewareTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Route::middleware(['kyc.api'])->match(['GET', 'POST'], self::PROBE, fn () => response()->json(['ok' => true]));
+        Route::middleware(['kyc.api'])->match(['GET', 'POST'], self::PROBE, fn () => response()->json([
+            'ok'     => true,
+            'client' => request()->attributes->get('kyc_api_client')?->id,
+        ]));
         $this->configureKycApi();
     }
 
@@ -115,5 +119,64 @@ class KycApiMiddlewareTest extends TestCase
         $ts = time();
         $this->kycCall('POST', self::PROBE, ['a' => 1], timestamp: $ts)->assertOk();
         $this->assertUnauthorized($this->kycCall('POST', self::PROBE, ['a' => 1], timestamp: $ts));
+    }
+
+    private function secondClient(string $ip = '10.8.8.8'): KycApiClient
+    {
+        return KycApiClient::create([
+            'name'           => 'Second portal',
+            'token_sha256'   => hash('sha256', 'token-b'),
+            'signing_secret' => 'secret-b',
+            'allowed_ips'    => [$ip],
+        ]);
+    }
+
+    public function test_401_token_of_disabled_client(): void
+    {
+        $this->kycClient->update(['is_active' => false]);
+        // Still "ready" thanks to another active client, so this isolates the token check.
+        $this->secondClient($this->kycIp);
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE));
+    }
+
+    public function test_403_valid_token_from_ip_of_another_client(): void
+    {
+        $this->secondClient('10.8.8.8');
+        $this->kycIp = '10.8.8.8'; // B's IP, A's token + A's secret
+        $r = $this->kycCall('GET', self::PROBE);
+        $r->assertStatus(403);
+        $this->assertSame('{"message":"Forbidden."}', $r->getContent());
+    }
+
+    public function test_two_clients_each_sign_with_own_secret(): void
+    {
+        $b = $this->secondClient('10.8.8.8');
+        $this->kycIp = '10.8.8.8';
+        $this->kycToken = 'token-b';
+
+        $this->kycSecret = 'secret-b';
+        $this->kycCall('GET', self::PROBE . '?n=1')->assertOk()->assertJson(['client' => $b->id]);
+
+        $this->kycSecret = 'test-secret'; // A's secret with B's token
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE . '?n=2'));
+    }
+
+    public function test_pass_sets_last_used(): void
+    {
+        $this->assertNull($this->kycClient->fresh()->last_used_at);
+        $this->kycCall('GET', self::PROBE)->assertOk();
+        $this->assertNotNull($this->kycClient->fresh()->last_used_at);
+        $this->assertSame($this->kycIp, $this->kycClient->fresh()->last_used_ip);
+    }
+
+    public function test_client_attached_to_request(): void
+    {
+        $this->kycCall('GET', self::PROBE)->assertOk()->assertJson(['client' => $this->kycClient->id]);
+    }
+
+    public function test_rejected_call_does_not_touch_last_used(): void
+    {
+        $this->kycCall('GET', self::PROBE, headers: ['X-KYC-Signature' => 'bad'])->assertStatus(401);
+        $this->assertNull($this->kycClient->fresh()->last_used_at);
     }
 }
