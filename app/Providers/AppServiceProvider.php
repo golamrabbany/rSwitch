@@ -84,6 +84,9 @@ class AppServiceProvider extends ServiceProvider
             Gate::policy($model, $policy);
         }
 
+        // KYC portal provisioning API: one server, keyed by its IP
+        RateLimiter::for('kyc-api', fn (Request $request) => Limit::perMinute(60)->by('kyc-api:' . $request->ip()));
+
         // API rate limiting
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
