@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Kyc;
 use App\Http\Controllers\Api\V1;
 use Illuminate\Support\Facades\Route;
 
@@ -30,4 +31,10 @@ Route::prefix('v1')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
 
     // Rate lookup
     Route::get('rates/lookup', [V1\RateLookupController::class, 'lookup']);
+});
+
+// KYC portal provisioning API: one server, signed requests (see VerifyKycApiRequest).
+Route::prefix('kyc')->middleware(['kyc.api', 'throttle:kyc-api'])->group(function () {
+    Route::get('numbers/next', [Kyc\NumberController::class, 'next']);
+    Route::get('numbers/{number}', [Kyc\NumberController::class, 'show'])->where('number', '[0-9]{6,20}');
 });
