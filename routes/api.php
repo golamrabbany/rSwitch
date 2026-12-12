@@ -33,7 +33,7 @@ Route::prefix('v1')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
     Route::get('rates/lookup', [V1\RateLookupController::class, 'lookup']);
 });
 
-// KYC portal provisioning API: one server, signed requests (see VerifyKycApiRequest).
+// KYC portal provisioning API: API users log in for a JWT; every call must come from their IPs (see VerifyKycApiRequest).
 // KYC portal login: username + password -> 15-minute JWT (checks its own readiness and IPs).
 Route::post('kyc/auth/token', [Kyc\AuthTokenController::class, 'store'])->middleware('throttle:kyc-api-login');
 

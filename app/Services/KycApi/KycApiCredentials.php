@@ -9,6 +9,9 @@ class KycApiCredentials
 {
     public const MIN_PASSWORD = 12;
 
+    /** bcrypt only reads the first 72 bytes. */
+    public const MAX_PASSWORD_BYTES = 72;
+
     public static function generatePassword(): string
     {
         return Str::password(24, symbols: false);

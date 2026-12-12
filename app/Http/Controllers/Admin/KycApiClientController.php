@@ -11,6 +11,7 @@ use App\Services\KycApi\KycApiSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -111,7 +112,7 @@ class KycApiClientController extends Controller
         $password = $this->newPassword($request, required: true);
 
         $client = DB::transaction(function () use ($data, $password, $request) {
-            $client = KycApiClient::create($data + ['password' => $password, 'is_active' => true, 'created_by' => $request->user()->id]);
+            $client = KycApiClient::create($data + ['password' => Hash::make($password), 'is_active' => true, 'created_by' => $request->user()->id]);
             AuditService::logAction('kyc_api_client.created', $client, $this->auditValues($client));
 
             return $client;
@@ -179,7 +180,9 @@ class KycApiClientController extends Controller
 
     private function changePassword(KycApiClient $client, string $password): void
     {
-        $client->update(['password' => $password]);
+        // Hash here, not via the model's "hashed" cast: the cast stores a value that already looks
+        // like a hash as-is, so a typed password such as "$2y$12$..." would never log in.
+        $client->update(['password' => Hash::make($password)]);
         $client->revokeTokens();
         AuditService::logAction('kyc_api_client.password_changed', $client, ['name' => $client->name, 'username' => $client->username]);
     }
@@ -195,9 +198,15 @@ class KycApiClientController extends Controller
         if ($typed === '' && ! $required) {
             return null;
         }
-        if (mb_strlen($typed) < KycApiCredentials::MIN_PASSWORD || mb_strlen($typed) > 200) {
+        if (mb_strlen($typed) < KycApiCredentials::MIN_PASSWORD) {
             throw ValidationException::withMessages([
                 'password' => 'Enter a password of at least ' . KycApiCredentials::MIN_PASSWORD . ' characters, or tick "Generate a password".',
+            ]);
+        }
+        // bcrypt ignores everything after 72 bytes, so a longer password would be partly unchecked.
+        if (strlen($typed) > KycApiCredentials::MAX_PASSWORD_BYTES) {
+            throw ValidationException::withMessages([
+                'password' => 'Use at most ' . KycApiCredentials::MAX_PASSWORD_BYTES . ' bytes (letters and digits count 1 each; Bangla and other non-Latin letters count 3).',
             ]);
         }
 

@@ -210,6 +210,29 @@ class KycApiClientAdminTest extends TestCase
             ->assertSessionHasErrors('password');
     }
 
+    public function test_typed_password_that_looks_like_a_bcrypt_hash_is_hashed_and_works(): void
+    {
+        $typed = '$2y$12$' . str_repeat('a', 53); // a valid-looking bcrypt string, 60 chars
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => $typed])
+            ->assertSessionHasNoErrors();
+
+        $this->kycClient->refresh();
+        $this->assertNotSame($typed, $this->kycClient->getAttributes()['password']);
+        $this->assertTrue($this->kycClient->checkPassword($typed));
+    }
+
+    public function test_typed_password_over_72_bytes_is_refused(): void
+    {
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => str_repeat('x', 73)])
+            ->assertSessionHasErrors('password');
+        // 72 bytes is the most bcrypt uses; multi-byte characters count by bytes.
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => str_repeat('অ', 25)])
+            ->assertSessionHasErrors('password');
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => str_repeat('y', 72)])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue($this->kycClient->refresh()->checkPassword(str_repeat('y', 72)));
+    }
+
     public function test_disable_revokes_jwt_and_enable_needs_new_login(): void
     {
         $jwt = $this->kycJwt();

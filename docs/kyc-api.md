@@ -21,7 +21,7 @@ counting only whitelisted IPs, so an outsider cannot lock the KYC server out.
 
 API users are only for this API: they live in `kyc_api_clients`, not `users`, and cannot log in to any page.
 
-## Endpoints (all under `/api/kyc`, all need the Bearer token)
+## Endpoints (all under `/api/kyc`, all need `Authorization: Bearer <JWT from /auth/token>`)
 
 | Method & path | What it does |
 |---|---|
