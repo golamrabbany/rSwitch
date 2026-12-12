@@ -271,4 +271,29 @@ class KycNumbersTest extends TestCase
         $this->assertFalse($a->isFree('09603000002'));
         $this->assertSame('09603000003', $a->nextFree('09603000001'));
     }
+
+    /** Review 12 Dec: with no ranges (direct clients) an 880X number must not slip past a taken 0X. */
+    public function test_international_form_is_taken_when_national_form_is(): void
+    {
+        $this->configureKycApi();
+        \App\Models\User::factory()->create(['role' => 'super_admin', 'status' => 'active']);
+        \App\Models\SystemSetting::set('kyc_api_parent_id', '');
+        $this->did('09612345678');
+        $this->take('01711000001');
+
+        $this->kycCall('GET', '/api/kyc/numbers/8809612345678')
+            ->assertOk()->assertExactJson(['number' => '8809612345678', 'free' => false, 'reason' => 'did']);
+        $this->kycCall('GET', '/api/kyc/numbers/8801711000001')
+            ->assertOk()->assertExactJson(['number' => '8801711000001', 'free' => false, 'reason' => 'sip_account']);
+        $this->assertFalse(app(NumberAllocator::class)->isFree('8801711000001'));
+    }
+
+    /** Two forms of one number in the same check must both be answered from the same rows. */
+    public function test_bulk_check_with_two_forms_of_one_taken_number(): void
+    {
+        $this->take('8801711000001');
+
+        $status = app(NumberAllocator::class)->status(['01711000001', '8801711000001'], null);
+        $this->assertSame(['01711000001' => 'sip_account', '8801711000001' => 'sip_account'], $status);
+    }
 }

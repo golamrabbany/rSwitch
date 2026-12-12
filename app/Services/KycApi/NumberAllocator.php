@@ -30,10 +30,11 @@ class NumberAllocator
     public function taken(array $numbers): array
     {
         // SIP usernames and DIDs may both be stored as 0X, 880X or +880X: check every form.
+        // form => every asked number it stands for (two forms of one number may be asked together).
         $variants = [];
         foreach ($numbers as $n) {
             foreach (self::forms($n) as $form) {
-                $variants[$form] = $n;
+                $variants[$form][] = $n;
             }
         }
 
@@ -42,10 +43,14 @@ class NumberAllocator
 
         $taken = [];
         foreach (SipAccount::whereIn('username', $forms)->pluck('username') as $u) {
-            $taken[$variants[$u]] = 'sip_account';
+            foreach ($variants[$u] as $n) {
+                $taken[$n] = 'sip_account';
+            }
         }
         foreach (Did::whereIn('number', $forms)->pluck('number') as $didNumber) {
-            $taken[$variants[$didNumber]] ??= 'did';
+            foreach ($variants[$didNumber] as $n) {
+                $taken[$n] ??= 'did';
+            }
         }
 
         return $taken;
@@ -71,7 +76,16 @@ class NumberAllocator
     /** The forms a Bangladesh number may be stored in (SIP usernames and DIDs). */
     private static function forms(string $n): array
     {
-        return str_starts_with($n, '0') ? [$n, '88' . $n, '+88' . $n] : [$n, '+' . $n];
+        $national = match (true) {
+            str_starts_with($n, '0')    => $n,
+            str_starts_with($n, '880')  => '0' . substr($n, 3),
+            str_starts_with($n, '+880') => '0' . substr($n, 4),
+            default                     => null, // not a BD number: only itself and +itself
+        };
+
+        return $national === null
+            ? [$n, '+' . $n]
+            : array_values(array_unique([$n, $national, '88' . $national, '+88' . $national]));
     }
 
     /** Same rule as the reseller SIP form: start <= number <= end by string comparison. No ranges = no limit. */
