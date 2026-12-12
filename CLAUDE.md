@@ -92,6 +92,7 @@ After login, `/dashboard` redirects to role-based dashboard via a match statemen
 | `RouteSelectionService` | `app/Services/RouteSelectionService.php` | Outbound trunk selection algorithm |
 | `AuditService` | `app/Services/AuditService.php` | Action logging to audit_logs table |
 | `DashboardStatsService` | `app/Services/DashboardStatsService.php` | Dashboard statistics queries |
+| `KycProvisioningService` | `app/Services/KycApi/KycProvisioningService.php` | KYC portal provisioning API at `/api/kyc/*` (signed, IP-locked; see `docs/kyc-api.md`) |
 
 ### Database Structure
 
