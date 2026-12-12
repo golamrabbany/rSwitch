@@ -79,7 +79,7 @@
 
             <select name="type" class="filter-select">
                 <option value="">All Types</option>
-                @foreach (['topup', 'daily_call_charge', 'daily_reseller_charge', 'client_payment', 'did_charge', 'refund', 'adjustment', 'invoice_payment'] as $t)
+                @foreach (['topup', 'daily_call_charge', 'daily_reseller_charge', 'client_payment', 'did_charge', 'refund', 'adjustment', 'invoice_payment', 'signup_credit'] as $t)
                     <option value="{{ $t }}" {{ request('type') === $t ? 'selected' : '' }}>
                         {{ ucfirst(str_replace('_', ' ', $t)) }}
                     </option>
@@ -147,7 +147,7 @@
                         <td class="px-3 py-2">
                             @php
                                 $typeColor = match($txn->type) {
-                                    'topup', 'client_payment' => 'badge-success',
+                                    'topup', 'client_payment', 'signup_credit' => 'badge-success',
                                     'daily_call_charge', 'daily_reseller_charge' => 'badge-danger',
                                     'call_charge', 'reseller_call_charge' => 'badge-danger',
                                     'refund' => 'badge-warning',

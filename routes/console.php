@@ -59,3 +59,8 @@ Schedule::command('billing:auto-recharge')
 Schedule::command('data:purge')
     ->dailyAt('03:00')
     ->withoutOverlapping();
+
+// KYC API: drop stored first-responses (they hold encrypted passwords) after the 24 h replay window.
+Schedule::command('model:prune', ['--model' => [\App\Models\KycApiIdempotency::class]])
+    ->dailyAt('03:30')
+    ->withoutOverlapping();
