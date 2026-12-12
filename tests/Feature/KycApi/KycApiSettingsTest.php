@@ -78,18 +78,6 @@ class KycApiSettingsTest extends TestCase
         $this->assertFalse($this->settings()->isReady());
     }
 
-    public function test_ready_ignores_env_credentials(): void
-    {
-        $this->makeReady();
-        KycApiClient::query()->delete();
-        config([
-            'kyc_api.legacy.token_sha256'   => hash('sha256', 'test-token'),
-            'kyc_api.legacy.signing_secret' => 'test-secret',
-            'kyc_api.legacy.allowed_ips'    => ['10.9.9.9'],
-        ]);
-        $this->assertFalse($this->settings()->isReady());
-    }
-
     public function test_not_ready_when_parent_is_not_a_reseller(): void
     {
         $this->makeReady(User::factory()->client()->create());
@@ -109,12 +97,6 @@ class KycApiSettingsTest extends TestCase
         $this->assertSame(5, $s->maxSipPerCustomer());
         $this->assertSame('0.0000', $s->signupBalance());
         $this->assertSame('ulaw,alaw,g729', $s->codecs());
-    }
-
-    public function test_allowed_ips_parsed_from_env_list(): void
-    {
-        $this->assertSame(['1.2.3.4', '5.6.7.8'], KycApiSettings::parseIpList(' 1.2.3.4, ,5.6.7.8 '));
-        $this->assertSame([], KycApiSettings::parseIpList(null));
     }
 
     public function test_settings_page_shows_kyc_api_group(): void

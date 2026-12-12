@@ -15,12 +15,6 @@ use App\Models\User;
  */
 class KycApiSettings
 {
-    /** Parse "1.2.3.4, 5.6.7.8" into a clean list. Used by config/kyc_api.php (legacy import). */
-    public static function parseIpList(?string $list): array
-    {
-        return array_values(array_filter(array_map('trim', explode(',', (string) $list)), fn ($ip) => $ip !== ''));
-    }
-
     /** All of: master switch, an active reseller parent, an existing rate group and an active API user. */
     public function isReady(): bool
     {

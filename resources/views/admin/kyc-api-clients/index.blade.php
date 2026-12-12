@@ -4,7 +4,7 @@
     <div class="page-header-row">
         <div>
             <h2 class="page-title">KYC API users</h2>
-            <p class="page-subtitle">Servers allowed to create accounts through <code>/api/kyc</code>. Business rules are in <a href="{{ route('admin.settings.index') }}" class="text-indigo-600 hover:text-indigo-800">System Settings → KYC API</a>.</p>
+            <p class="page-subtitle">Servers allowed to call <code>/api/kyc</code>: each logs in with its username and password for a 15-minute token, only from its own IPs. Business rules are in <a href="{{ route('admin.settings.index') }}" class="text-indigo-600 hover:text-indigo-800">System Settings → KYC API</a>.</p>
         </div>
         <div class="page-actions">
             <a href="{{ route('admin.kyc-api-clients.create') }}" class="btn-action-primary-admin">New API user</a>
@@ -20,6 +20,7 @@
             <thead>
                 <tr class="border-b border-gray-200">
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Name</th>
+                    <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Username</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Allowed IPs</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Last used</th>
@@ -31,6 +32,12 @@
                 @forelse ($clients as $c)
                     <tr class="{{ $loop->even ? 'bg-gray-50/50' : 'bg-white' }} border-b border-gray-100">
                         <td class="px-3 py-2 font-medium text-gray-900">{{ $c->name }}</td>
+                        <td class="px-3 py-2 font-mono text-gray-700">
+                            {{ $c->username }}
+                            @if (empty($c->getAttributes()['password']))
+                                <div class="font-sans text-xs text-amber-700">No password set</div>
+                            @endif
+                        </td>
                         <td class="px-3 py-2 font-mono text-gray-700">
                             @forelse ($c->allowed_ips as $ip)
                                 <div>{{ $ip }}</div>
@@ -56,23 +63,19 @@
                             <div class="flex items-center justify-center gap-1 flex-wrap">
                                 <a href="{{ route('admin.kyc-api-clients.edit', $c) }}" class="btn-secondary !py-1 !px-2 text-xs">Edit</a>
                                 <form method="POST" action="{{ route('admin.kyc-api-clients.toggle', $c) }}"
-                                      onsubmit="return confirm('{{ $c->is_active ? 'Disable' : 'Enable' }} {{ addslashes($c->name) }}?')">
+                                      onsubmit="return confirm(@js(($c->is_active ? 'Disable ' : 'Enable ') . $c->name . '?'))">
                                     @csrf
                                     <button class="btn-secondary !py-1 !px-2 text-xs">{{ $c->is_active ? 'Disable' : 'Enable' }}</button>
                                 </form>
-                                <form method="POST" action="{{ route('admin.kyc-api-clients.rotate-token', $c) }}"
-                                      onsubmit="return confirm('Issue a new token? The current one stops working immediately.')">
+                                <form method="POST" action="{{ route('admin.kyc-api-clients.password', $c) }}"
+                                      onsubmit="return confirm(@js('Set a new generated password for ' . $c->username . '? The current password and its tokens stop working immediately.'))">
                                     @csrf
-                                    <button class="btn-secondary !py-1 !px-2 text-xs">New token</button>
-                                </form>
-                                <form method="POST" action="{{ route('admin.kyc-api-clients.rotate-secret', $c) }}"
-                                      onsubmit="return confirm('Issue a new signing secret? The current one stops working immediately.')">
-                                    @csrf
-                                    <button class="btn-secondary !py-1 !px-2 text-xs">New secret</button>
+                                    <input type="hidden" name="generate_password" value="1">
+                                    <button class="btn-secondary !py-1 !px-2 text-xs">New password</button>
                                 </form>
                                 @if ($c->accounts_count === 0)
                                     <form method="POST" action="{{ route('admin.kyc-api-clients.destroy', $c) }}"
-                                          onsubmit="return confirm('Delete {{ addslashes($c->name) }}?')">
+                                          onsubmit="return confirm(@js('Delete ' . $c->name . '?'))">
                                         @csrf
                                         @method('DELETE')
                                         <button class="btn-secondary !py-1 !px-2 text-xs text-red-700">Delete</button>
@@ -83,7 +86,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="text-center py-12 text-gray-500">
+                        <td colspan="7" class="text-center py-12 text-gray-500">
                             No API users yet. <a href="{{ route('admin.kyc-api-clients.create') }}" class="text-indigo-600 hover:text-indigo-800">Create the first one</a>.
                         </td>
                     </tr>

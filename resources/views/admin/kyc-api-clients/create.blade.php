@@ -4,7 +4,7 @@
     <div class="page-header-row">
         <div>
             <h2 class="page-title">New KYC API user</h2>
-            <p class="page-subtitle">rSwitch issues a token and a signing secret, shown once after you save</p>
+            <p class="page-subtitle">A username and password for one calling server; the password is shown once after you save</p>
         </div>
         <div class="page-actions">
             <a href="{{ route('admin.kyc-api-clients.index') }}" class="btn-action-secondary">Back to API users</a>

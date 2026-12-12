@@ -7,7 +7,10 @@ use App\Models\KycApiAccount;
 use App\Models\KycApiClient;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Role;
 use Tests\Concerns\SignsKycApiRequests;
 use Tests\TestCase;
@@ -26,6 +29,7 @@ class KycApiClientAdminTest extends TestCase
         }
         Route::middleware(['kyc.api'])->get('/api/kyc/_probe', fn () => response()->json(['ok' => true]));
         $this->configureKycApi();
+        RateLimiter::clear('kyc-api-login');
 
         $this->admin = User::factory()->create(['role' => 'super_admin']);
         $this->admin->assignRole('super_admin');
@@ -34,12 +38,26 @@ class KycApiClientAdminTest extends TestCase
     /** Pull a "KEY=value" line out of a rendered page. */
     private static function line(string $html, string $key): ?string
     {
-        return preg_match('/' . preg_quote($key, '/') . '=([A-Za-z0-9]+)/', $html, $m) ? $m[1] : null;
+        return preg_match('/' . preg_quote($key, '/') . '=([A-Za-z0-9._-]+)/', $html, $m) ? $m[1] : null;
     }
 
-    private function probe(int $n): \Illuminate\Testing\TestResponse
+    private function login(string $username, string $password): TestResponse
     {
-        return $this->kycCall('GET', '/api/kyc/_probe?n=' . $n);
+        return $this->call('POST', '/api/kyc/auth/token', [], [], [], [
+            'REMOTE_ADDR' => $this->kycIp, 'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+        ], json_encode(['username' => $username, 'password' => $password]));
+    }
+
+    private function probe(?string $jwt = null): TestResponse
+    {
+        return $this->kycCall('GET', '/api/kyc/_probe', headers: $jwt ? ['Authorization' => 'Bearer ' . $jwt] : []);
+    }
+
+    private function store(array $data): TestResponse
+    {
+        return $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.store'), $data + [
+            'name' => 'Second portal', 'username' => 'second_portal', 'allowed_ips' => $this->kycIp,
+        ]);
     }
 
     public function test_admin_role_gets_403(): void
@@ -48,7 +66,7 @@ class KycApiClientAdminTest extends TestCase
         $admin->assignRole('admin');
 
         $this->actingAs($admin)->get(route('admin.kyc-api-clients.index'))->assertForbidden();
-        $this->actingAs($admin)->post(route('admin.kyc-api-clients.store'), ['name' => 'X', 'allowed_ips' => '10.1.1.1'])->assertForbidden();
+        $this->actingAs($admin)->post(route('admin.kyc-api-clients.store'), ['name' => 'X', 'username' => 'xx_x', 'allowed_ips' => '10.1.1.1', 'generate_password' => '1'])->assertForbidden();
         $this->assertSame(1, KycApiClient::count());
     }
 
@@ -57,96 +75,123 @@ class KycApiClientAdminTest extends TestCase
         $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))
             ->assertOk()
             ->assertSee('KYC portal')
+            ->assertSee('kyc_portal')
             ->assertSee($this->kycIp)
-            ->assertDontSee($this->kycSecret)
-            ->assertDontSee(hash('sha256', $this->kycToken));
+            ->assertDontSee($this->kycPassword);
     }
 
-    public function test_store_shows_secrets_once(): void
+    public function test_list_flags_user_without_password(): void
     {
-        $page = $this->actingAs($this->admin)->followingRedirects()
-            ->post(route('admin.kyc-api-clients.store'), ['name' => 'Second portal', 'allowed_ips' => "10.1.1.1\n10.1.1.2, 10.1.1.1"])
-            ->assertOk()->getContent();
+        $this->kycClient->forceFill(['password' => null])->save();
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->assertSee('No password set');
+    }
 
-        $token = self::line($page, 'BILLING_API_TOKEN');
-        $secret = self::line($page, 'BILLING_API_SIGNING_SECRET');
-        $this->assertNotNull($token);
-        $this->assertSame(48, strlen($token));
-        $this->assertSame(64, strlen((string) $secret));
-
-        $client = KycApiClient::findActiveByToken($token);
-        $this->assertSame('Second portal', $client?->name);
-        $this->assertSame(['10.1.1.1', '10.1.1.2'], $client->allowed_ips);
-        $this->assertSame($secret, $client->signing_secret);
+    public function test_store_with_typed_password_then_login_works(): void
+    {
+        $page = $this->store(['password' => 'typed-password-123'])->assertRedirect(route('admin.kyc-api-clients.index'));
+        $client = KycApiClient::where('username', 'second_portal')->sole();
+        $this->assertTrue($client->checkPassword('typed-password-123'));
         $this->assertSame($this->admin->id, $client->created_by);
 
+        $this->login('second_portal', 'typed-password-123')->assertOk();
+    }
+
+    public function test_store_with_generated_password_shown_once(): void
+    {
+        $html = $this->actingAs($this->admin)->followingRedirects()
+            ->post(route('admin.kyc-api-clients.store'), ['name' => 'Second portal', 'username' => 'second_portal', 'allowed_ips' => "10.9.9.9\n10.1.1.2, 10.9.9.9", 'generate_password' => '1'])
+            ->assertOk()->getContent();
+
+        $this->assertSame('second_portal', self::line($html, 'BILLING_API_USERNAME'));
+        $password = self::line($html, 'BILLING_API_PASSWORD');
+        $this->assertSame(24, strlen((string) $password));
+        $this->assertSame(['10.9.9.9', '10.1.1.2'], KycApiClient::where('username', 'second_portal')->sole()->allowed_ips);
+
         $again = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->getContent();
-        $this->assertStringNotContainsString($token, $again);
-        $this->assertStringNotContainsString($secret, $again);
+        $this->assertStringNotContainsString($password, $again);
+
+        $this->login('second_portal', $password)->assertOk();
+    }
+
+    public function test_store_requires_password_or_generate(): void
+    {
+        $this->store([])->assertSessionHasErrors('password');
+        $this->store(['password' => 'short'])->assertSessionHasErrors('password');
+        $this->assertSame(1, KycApiClient::count());
+    }
+
+    public function test_username_rules(): void
+    {
+        foreach (['Upper_Case', 'has space', 'ab', str_repeat('a', 51), 'kyc_portal'] as $bad) {
+            $this->store(['username' => $bad, 'generate_password' => '1'])->assertSessionHasErrors('username');
+        }
+        $this->assertSame(1, KycApiClient::count());
     }
 
     public function test_store_rejects_invalid_ip_and_empty_list(): void
     {
-        $this->actingAs($this->admin)
-            ->post(route('admin.kyc-api-clients.store'), ['name' => 'Bad', 'allowed_ips' => '10.1.1.1, 300.1.1.1'])
-            ->assertSessionHasErrors('allowed_ips');
-        $this->actingAs($this->admin)
-            ->post(route('admin.kyc-api-clients.store'), ['name' => 'Bad', 'allowed_ips' => ' , '])
-            ->assertSessionHasErrors('allowed_ips');
-        $this->actingAs($this->admin)
-            ->post(route('admin.kyc-api-clients.store'), ['name' => 'KYC portal', 'allowed_ips' => '10.1.1.1'])
-            ->assertSessionHasErrors('name');
+        $this->store(['allowed_ips' => '10.1.1.1, 300.1.1.1', 'generate_password' => '1'])->assertSessionHasErrors('allowed_ips');
+        $this->store(['allowed_ips' => ' , ', 'generate_password' => '1'])->assertSessionHasErrors('allowed_ips');
         $this->assertSame(1, KycApiClient::count());
     }
 
-    public function test_update_changes_name_and_ips(): void
+    public function test_edit_without_password_keeps_it_and_does_not_revoke(): void
     {
+        $jwt = $this->kycJwt();
         $this->actingAs($this->admin)
-            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['name' => 'Renamed', 'allowed_ips' => '10.2.2.2'])
+            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['name' => 'Renamed', 'username' => 'kyc_portal', 'allowed_ips' => $this->kycIp])
             ->assertRedirect(route('admin.kyc-api-clients.index'));
 
         $this->assertSame('Renamed', $this->kycClient->fresh()->name);
-        $this->assertSame(['10.2.2.2'], $this->kycClient->fresh()->allowed_ips);
-        $this->probe(1)->assertStatus(403); // old IP no longer allowed
+        $this->assertTrue($this->kycClient->fresh()->checkPassword($this->kycPassword));
+        $this->probe($jwt)->assertOk();
     }
 
-    public function test_rotate_secret_old_secret_fails_at_gate(): void
+    public function test_update_ip_takes_effect_at_once(): void
     {
-        $this->probe(1)->assertOk();
+        $this->actingAs($this->admin)
+            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['name' => 'KYC portal', 'username' => 'kyc_portal', 'allowed_ips' => '2001:DB8:0:0::1'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(['2001:db8::1'], $this->kycClient->fresh()->allowed_ips);
+        $this->probe()->assertStatus(403);
 
-        $page = $this->actingAs($this->admin)->followingRedirects()
-            ->post(route('admin.kyc-api-clients.rotate-secret', $this->kycClient))->getContent();
-        $new = self::line($page, 'BILLING_API_SIGNING_SECRET');
-        $this->assertSame(64, strlen((string) $new));
-        $this->assertNull(self::line($page, 'BILLING_API_TOKEN'));
-
-        $this->assertSame(401, $this->probe(2)->status());
-        $this->kycSecret = $new;
-        $this->probe(3)->assertOk();
+        $this->kycIp = '2001:db8::1';
+        $this->probe()->assertOk();
     }
 
-    public function test_rotate_token_old_token_fails_at_gate(): void
+    public function test_set_new_password_revokes_old_jwt(): void
     {
-        $page = $this->actingAs($this->admin)->followingRedirects()
-            ->post(route('admin.kyc-api-clients.rotate-token', $this->kycClient))->getContent();
-        $new = self::line($page, 'BILLING_API_TOKEN');
-        $this->assertSame(48, strlen((string) $new));
-        $this->assertNull(self::line($page, 'BILLING_API_SIGNING_SECRET'));
+        $oldJwt = $this->kycJwt();
+        $html = $this->actingAs($this->admin)->followingRedirects()
+            ->post(route('admin.kyc-api-clients.password', $this->kycClient), ['generate_password' => '1'])->getContent();
+        $new = self::line($html, 'BILLING_API_PASSWORD');
+        $this->assertSame(24, strlen((string) $new));
 
-        $this->assertSame(401, $this->probe(1)->status());
-        $this->kycToken = $new;
-        $this->probe(2)->assertOk();
+        $this->probe($oldJwt)->assertStatus(401);
+        $this->login('kyc_portal', $this->kycPassword)->assertStatus(401);
+        $this->login('kyc_portal', $new)->assertOk();
     }
 
-    public function test_toggle_disables_and_enables(): void
+    public function test_set_typed_password(): void
     {
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => 'another-typed-pass'])
+            ->assertRedirect(route('admin.kyc-api-clients.index'));
+        $this->assertTrue($this->kycClient->fresh()->checkPassword('another-typed-pass'));
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => 'short'])
+            ->assertSessionHasErrors('password');
+    }
+
+    public function test_disable_revokes_jwt_and_enable_needs_new_login(): void
+    {
+        $jwt = $this->kycJwt();
         $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.toggle', $this->kycClient))->assertRedirect();
         $this->assertFalse($this->kycClient->fresh()->is_active);
-        $this->probe(1)->assertStatus(503); // the only API user is off → API not available
+        $this->probe($jwt)->assertStatus(503); // the only API user is off → API not available
 
         $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.toggle', $this->kycClient))->assertRedirect();
         $this->assertTrue($this->kycClient->fresh()->is_active);
-        $this->probe(2)->assertOk();
+        $this->probe($jwt)->assertStatus(401);
+        $this->probe()->assertOk();
     }
 
     public function test_destroy_refused_when_accounts_exist(): void
@@ -166,34 +211,22 @@ class KycApiClientAdminTest extends TestCase
         $this->assertNull($this->kycClient->fresh());
     }
 
-    public function test_audit_rows_contain_no_secrets(): void
+    public function test_audit_and_log_have_no_password(): void
     {
-        $page = $this->actingAs($this->admin)->followingRedirects()
-            ->post(route('admin.kyc-api-clients.store'), ['name' => 'Second portal', 'allowed_ips' => '10.1.1.1'])->getContent();
-        $token = self::line($page, 'BILLING_API_TOKEN');
-        $secret = self::line($page, 'BILLING_API_SIGNING_SECRET');
-        $second = KycApiClient::where('name', 'Second portal')->sole();
-        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.rotate-secret', $second));
-        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.rotate-token', $second));
-        $second->refresh();
+        Log::spy();
+        $this->store(['password' => 'typed-password-123']);
+        $second = KycApiClient::where('username', 'second_portal')->sole();
+        $this->actingAs($this->admin)->post(route('admin.kyc-api-clients.password', $second), ['password' => 'second-typed-pass']);
+        $this->actingAs($this->admin)->put(route('admin.kyc-api-clients.update', $second), ['name' => 'X', 'username' => 'second_portal', 'allowed_ips' => '10.1.1.1', 'password' => 'third-typed-pass']);
 
         $rows = AuditLog::where('action', 'like', 'kyc_api_client.%')->get();
         $this->assertGreaterThanOrEqual(3, $rows->count());
+        $this->assertContains('kyc_api_client.password_changed', $rows->pluck('action')->all());
         $dump = $rows->map(fn ($r) => json_encode([$r->old_values, $r->new_values]))->implode("\n");
-        foreach ([$token, $secret, $second->signing_secret, $second->token_sha256, hash('sha256', (string) $token)] as $needle) {
-            $this->assertStringNotContainsString((string) $needle, $dump);
+        foreach (['typed-password-123', 'second-typed-pass', 'third-typed-pass', (string) $second->fresh()->getAttributes()['password']] as $needle) {
+            $this->assertStringNotContainsString($needle, $dump);
         }
-    }
-
-    public function test_ipv6_saved_in_canonical_form_passes_gate(): void
-    {
-        $this->actingAs($this->admin)
-            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['name' => 'KYC portal', 'allowed_ips' => "2001:DB8:0:0::1\n2001:db8::1"])
-            ->assertSessionHasNoErrors();
-        $this->assertSame(['2001:db8::1'], $this->kycClient->fresh()->allowed_ips);
-
-        $this->kycIp = '2001:db8::1';
-        $this->probe(1)->assertOk();
+        Log::shouldNotHaveReceived('info', fn ($m, $c = []) => str_contains(json_encode($c), 'typed-pass'));
     }
 
     public function test_sidebar_lists_kyc_api_users_under_admin_management(): void
@@ -201,7 +234,6 @@ class KycApiClientAdminTest extends TestCase
         $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->assertOk()->getContent();
 
         $group = substr($html, strpos($html, 'Admin Management'), 3000);
-        $this->assertStringContainsString('>KYC API Users</a>', $group);
         $this->assertMatchesRegularExpression(
             '#href="' . preg_quote(route('admin.kyc-api-clients.index'), '#') . '" class="nav-child active">KYC API Users#',
             $group

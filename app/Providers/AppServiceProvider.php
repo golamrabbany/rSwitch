@@ -86,11 +86,17 @@ class AppServiceProvider extends ServiceProvider
 
         // KYC portal provisioning API: one server, keyed by its IP
         RateLimiter::for('kyc-api', fn (Request $request) => Limit::perMinute(60)->by('kyc-api:' . $request->ip()));
-        // Login: 10 tries a minute per IP and per username (a guessed password from several IPs is still capped).
-        RateLimiter::for('kyc-api-login', fn (Request $request) => [
-            Limit::perMinute(10)->by('kyc-api-login:ip:' . $request->ip()),
-            Limit::perMinute(10)->by('kyc-api-login:user:' . strtolower(mb_substr((string) (is_string($request->input('username')) ? $request->input('username') : ''), 0, 50))),
-        ]);
+        // Login: 10 tries a minute per IP; and per username, but only counting whitelisted IPs, so an
+        // outsider guessing a username cannot lock the real KYC server out of its own account.
+        RateLimiter::for('kyc-api-login', function (Request $request) {
+            $limits = [Limit::perMinute(10)->by('kyc-api-login:ip:' . $request->ip())];
+            if (\App\Models\KycApiClient::anyActiveAllows((string) $request->ip())) {
+                $username = $request->input('username');
+                $limits[] = Limit::perMinute(10)->by('kyc-api-login:user:' . strtolower(mb_substr(is_string($username) ? $username : '', 0, 50)));
+            }
+
+            return $limits;
+        });
 
         // API rate limiting
         RateLimiter::for('api', function (Request $request) {

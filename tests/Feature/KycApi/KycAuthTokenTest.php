@@ -118,4 +118,14 @@ class KycAuthTokenTest extends TestCase
                 && ! str_contains(json_encode($context), 'the-wrong-password-xyz');
         });
     }
+
+    public function test_outsider_cannot_lock_out_a_username(): void
+    {
+        // Someone on a non-whitelisted IP hammers the login with the real username...
+        for ($i = 0; $i < 15; $i++) {
+            $this->assertContains($this->login(['username' => $this->kycUsername, 'password' => 'guess-' . $i], '198.51.100.7')->status(), [403, 429]);
+        }
+        // ...the KYC server can still log in.
+        $this->login()->assertOk();
+    }
 }

@@ -4,7 +4,7 @@
     <div class="page-header-row">
         <div>
             <h2 class="page-title">Edit {{ $client->name }}</h2>
-            <p class="page-subtitle">Token and secret are changed from the API users list</p>
+            <p class="page-subtitle">Enter a new password only to change it; saving one stops the current tokens</p>
         </div>
         <div class="page-actions">
             <a href="{{ route('admin.kyc-api-clients.index') }}" class="btn-action-secondary">Back to API users</a>
