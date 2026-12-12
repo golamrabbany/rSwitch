@@ -19,6 +19,12 @@ class AccountController extends Controller
         private IdempotencyGuard $idempotency,
     ) {}
 
+    /** GET /api/kyc/accounts — KYC-created SIP accounts, never with passwords. */
+    public function index(): JsonResponse
+    {
+        return response()->json(['data' => $this->service->listAccounts()]);
+    }
+
     /** POST /api/kyc/accounts — called once per approved KYC registration. */
     public function store(Request $request): JsonResponse
     {

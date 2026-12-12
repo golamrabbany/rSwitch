@@ -77,6 +77,63 @@ class KycProvisioningService
         ];
     }
 
+    /**
+     * New SIP password for a number this API created. Anything else (including accounts that
+     * existed before the API) is "not found", without saying whether the number exists.
+     *
+     * @throws KycApiException
+     */
+    public function resetSipPassword(string $number): string
+    {
+        $sip = SipAccount::where('username', $number)
+            ->whereIn('user_id', KycApiAccount::select('user_id'))
+            ->first();
+
+        if ($sip === null) {
+            throw new KycApiException('SIP account not found.', 404);
+        }
+
+        $secret = Str::password(16, symbols: false);
+        $sip->update(['password' => $secret]);
+
+        try {
+            $this->provisioning->provision($sip); // flush + reload so the old password stops working
+        } catch (\Throwable $e) {
+            Log::error('kyc_api.provision_failed', ['numbers' => [$number], 'error' => $e->getMessage()]);
+        }
+
+        $this->audit('kyc_api.sip_password_reset', $sip->user, ['number' => $number]);
+
+        return $secret;
+    }
+
+    /**
+     * KYC-created SIP accounts for the KYC portal's Accounts page. No passwords, by design.
+     *
+     * @return array<int, array{number: string, customer: ?string, login: ?string, account_code: string, last_ip: ?string, source: ?string, created_at: ?string}>
+     */
+    public function listAccounts(): array
+    {
+        $sources = KycApiAccount::orderBy('id')->get(['user_id', 'source'])
+            ->unique('user_id')->pluck('source', 'user_id');
+
+        return SipAccount::query()
+            ->whereIn('user_id', $sources->keys())
+            ->with('user:id,name,username')
+            ->orderByDesc('id')
+            ->get(['id', 'user_id', 'username', 'last_registered_ip', 'created_at'])
+            ->map(fn (SipAccount $s) => [
+                'number'       => $s->username,
+                'customer'     => $s->user?->name,
+                'login'        => $s->user?->username,
+                'account_code' => (string) $s->user_id,
+                'last_ip'      => $s->last_registered_ip,
+                'source'       => $sources[$s->user_id] ?? null,
+                'created_at'   => $s->created_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
     /** @return array{0: User, 1: bool, 2: ?string, 3: SipAccount[]} */
     private function createRecords(array $v): array
     {
