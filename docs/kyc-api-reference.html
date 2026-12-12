@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rSwitch KYC API</title>
-<meta name="claude:search" content="Developer reference for the rSwitch KYC provisioning API, which a KYC portal calls to create billing clients and SIP accounts when a customer is approved. Covers request signing with HMAC, endpoints with request and response examples, retries with an idempotency key, error codes and the business rules. A green-and-white API documentation page with copyable code samples.">
+<meta name="claude:search" content="Developer reference for the rSwitch KYC provisioning API, which a KYC portal calls to create billing clients and SIP accounts when a customer is approved. Covers API users (per-server token, secret and IPs managed by admins), request signing with HMAC, endpoints with request and response examples, retries with an idempotency key, error codes and the business rules. A green-and-white API documentation page with copyable code samples.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
@@ -109,7 +109,7 @@ th{font-weight:600;color:var(--mute);font-size:14px}
 </header>
 
 <nav class="scroll" aria-label="Sections">
- <a href="#setup">Set up</a><a href="#auth">Signing</a><a href="#endpoints">Endpoints</a><a href="#retries">Retries</a><a href="#errors">Errors</a><a href="#rules">Rules</a>
+ <a href="#setup">Set up</a><a href="#users">API users</a><a href="#auth">Signing</a><a href="#endpoints">Endpoints</a><a href="#retries">Retries</a><a href="#errors">Errors</a><a href="#rules">Rules</a>
 </nav>
 
 <main>
@@ -125,6 +125,39 @@ BILLING_API_TIMEOUT=10</code></pre></div>
   <li><b>2. Your IP is on your API user</b>Only the IPs on your API user are accepted. Moving servers? Ask the rSwitch admin to add the new IP first. Any other source gets 403.</li>
   <li><b>3. rSwitch admin</b>System Settings → KYC API: reseller, rate group, channels, cap, signup balance, then Enable. A new token or secret issued there stops the old one at once.</li>
   <li><b>4. Clock</b>Keep the KYC server on NTP. A request more than 5 minutes off rSwitch's clock is refused.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="users"><div class="wrap">
+ <h2>Each calling server is an API user, managed by rSwitch super admins</h2>
+ <div class="two">
+  <div>
+   <p>An API user is one caller of this API: a name, its own token, its own signing secret and the exact IPs it calls from. rSwitch admins manage them on <b>System Settings → KYC API → Manage API users</b>. Nothing in rSwitch's <code>.env</code> is involved, and the request format above does not change.</p>
+   <ul class="check">
+    <li>Your token tells rSwitch which API user you are; the request must then come from one of <em>that</em> user's IPs and be signed with <em>that</em> user's secret.</li>
+    <li>Several portals can each have their own API user; one being disabled or rotated never affects another.</li>
+    <li>Every account the API creates records which API user created it, and that user's "Accounts created" count shows on the admin page. List and reset-password work on every account the API created, whichever API user created it.</li>
+    <li>The token and secret are shown to the admin once, as the three lines for your <code>.env</code>. rSwitch cannot show them again; a lost value is replaced by issuing a new one.</li>
+   </ul>
+  </div>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>The rSwitch admin…</th><th>Your calls then get</th></tr></thead>
+   <tbody>
+    <tr><td>creates your API user</td><td>three values for your <code>.env</code>, shown once</td></tr>
+    <tr><td>adds or changes an IP</td><td>accepted from the new IP at once; a removed IP gets 403</td></tr>
+    <tr><td>issues a <b>new token</b></td><td>401 with the old token at once, until you paste the new one</td></tr>
+    <tr><td>issues a <b>new secret</b></td><td>401 with the old secret at once, until you paste the new one</td></tr>
+    <tr><td>disables your API user</td><td>403 from your IP (401 if it is shared with another active user), or 503 if no API user is left active</td></tr>
+    <tr><td>enables it again</td><td>accepted again with the same token and secret</td></tr>
+    <tr><td>deletes it</td><td>same as disabled; only possible while it has created no accounts, otherwise it is kept and disabled</td></tr>
+   </tbody>
+  </table></div>
+ </div>
+ <h3>Swapping a token or secret without losing approvals</h3>
+ <ul class="steps">
+  <li><b>1. Pick a quiet moment</b>There is no overlap: the old value stops the moment the new one is issued.</li>
+  <li><b>2. Issue and paste</b>The admin clicks New token or New secret and sends you the changed line; you put it in <code>.env</code> and run <code>php artisan config:cache</code>.</li>
+  <li><b>3. Re-approve if needed</b>An approval that failed with 401 in between created nothing. Approve it again: the same <code>Idempotency-Key</code> is safe to reuse.</li>
  </ul>
 </div></section>
 
