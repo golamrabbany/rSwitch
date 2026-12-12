@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\SystemSetting;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class SystemSettingController extends Controller
 {
@@ -14,7 +15,7 @@ class SystemSettingController extends Controller
         // Ensure defaults exist
         SystemSetting::seedDefaults();
 
-        $groupOrder = ['general', 'system', 'sip', 'billing', 'payment_gateways', 'multi_domain', 'listen'];
+        $groupOrder = ['general', 'system', 'sip', 'billing', 'payment_gateways', 'multi_domain', 'listen', 'kyc_api'];
         $settings = SystemSetting::orderBy('sort_order')->get()
             ->groupBy('group')
             ->sortBy(fn($items, $group) => array_search($group, $groupOrder));
@@ -27,6 +28,16 @@ class SystemSettingController extends Controller
         $request->validate([
             'settings'   => ['required', 'array'],
             'settings.*' => ['nullable', 'string', 'max:2000'],
+            // KYC API business rules
+            'settings.kyc_api_parent_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('role', 'reseller')],
+            'settings.kyc_api_rate_group_id' => ['nullable', 'integer', 'exists:rate_groups,id'],
+            'settings.kyc_api_channels_per_sip' => ['sometimes', 'required', 'integer', 'min:1', 'max:30'],
+            'settings.kyc_api_max_sip_per_customer' => ['sometimes', 'required', 'integer', 'min:1', 'max:50'],
+            'settings.kyc_api_signup_balance' => ['sometimes', 'required', 'numeric', 'min:0', 'max:100000'],
+            'settings.kyc_api_codecs' => ['sometimes', 'required', 'regex:/^[a-z0-9]+(,[a-z0-9]+)*$/'],
+        ], [], [
+            'settings.kyc_api_parent_id' => 'reseller',
+            'settings.kyc_api_rate_group_id' => 'rate group',
         ]);
 
         $changes = [];

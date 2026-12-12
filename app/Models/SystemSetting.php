@@ -129,6 +129,15 @@ class SystemSetting extends Model
 
             ['key' => 'webrtc_listen_enabled', 'value' => '0', 'type' => 'boolean', 'group' => 'listen', 'sort_order' => 1, 'label' => 'WebRTC live listening', 'description' => 'Allow the super admin to listen to live calls from the browser over WebRTC.'],
 
+            // KYC portal provisioning API (/api/kyc/*). Secrets + allowed IPs are .env only.
+            ['key' => 'kyc_api_enabled', 'value' => '0', 'type' => 'boolean', 'group' => 'kyc_api', 'sort_order' => 1, 'label' => 'Enable KYC API', 'description' => 'Master switch. Off = every KYC API request is refused (503).'],
+            ['key' => 'kyc_api_parent_id', 'value' => '', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 2, 'label' => 'Reseller for KYC clients', 'description' => 'Clients created by the KYC portal go under this reseller.'],
+            ['key' => 'kyc_api_rate_group_id', 'value' => '', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 3, 'label' => 'Rate group', 'description' => 'Rate group of new KYC clients.'],
+            ['key' => 'kyc_api_channels_per_sip', 'value' => '2', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 4, 'label' => 'Channels per SIP account', 'description' => 'Max concurrent calls of each KYC SIP account (1-30).'],
+            ['key' => 'kyc_api_max_sip_per_customer', 'value' => '5', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 5, 'label' => 'Max SIP accounts per customer', 'description' => 'Most SIP accounts one KYC customer (NID) may hold in total (1-50).'],
+            ['key' => 'kyc_api_signup_balance', 'value' => '0', 'type' => 'float', 'group' => 'kyc_api', 'sort_order' => 6, 'label' => 'Signup balance', 'description' => 'Credited once when a new KYC client is created. 0 = none.'],
+            ['key' => 'kyc_api_codecs', 'value' => 'ulaw,alaw,g729', 'type' => 'string', 'group' => 'kyc_api', 'sort_order' => 7, 'label' => 'Codecs', 'description' => 'codec_allow of KYC SIP accounts, comma-separated.'],
+
             ['key' => 'cdr_retention_days', 'value' => '365', 'type' => 'integer', 'group' => 'system', 'sort_order' => 1, 'label' => 'CDR Retention (Days)', 'description' => 'Auto-purge call records older than this.'],
             ['key' => 'audit_retention_days', 'value' => '180', 'type' => 'integer', 'group' => 'system', 'sort_order' => 2, 'label' => 'Audit Log Retention (Days)', 'description' => 'Auto-purge audit logs older than this.'],
             ['key' => 'api_rate_limit', 'value' => '60', 'type' => 'integer', 'group' => 'system', 'sort_order' => 3, 'label' => 'API Rate Limit', 'description' => 'Max API requests per minute per user.'],

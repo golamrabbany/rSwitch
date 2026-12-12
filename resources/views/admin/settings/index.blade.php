@@ -72,7 +72,7 @@
                                         </div>
                                 @endswitch
                                 <div>
-                                    <h3 class="form-card-title">{{ $group === 'payment_gateways' ? 'Payment Gateways' : ucfirst($group) . ' Settings' }}</h3>
+                                    <h3 class="form-card-title">{{ match ($group) { 'payment_gateways' => 'Payment Gateways', 'kyc_api' => 'KYC API', default => ucfirst($group) . ' Settings' } }}</h3>
                                     <p class="form-card-subtitle">
                                         @switch($group)
                                             @case('general')
@@ -90,6 +90,9 @@
                                             @case('payment_gateways')
                                                 SSLCommerz and bKash gateway configuration
                                                 @break
+                                            @case('kyc_api')
+                                                Accounts created automatically when the KYC portal approves a customer
+                                                @break
                                             @default
                                                 {{ ucfirst($group) }} configuration options
                                         @endswitch
@@ -99,6 +102,8 @@
                         </div>
                         @if($group === 'payment_gateways')
                             @include('admin.settings._payment-gateways', ['items' => $items])
+                        @elseif($group === 'kyc_api')
+                            @include('admin.settings._kyc-api', ['items' => $items])
                         @else
                         <div class="form-card-body">
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
