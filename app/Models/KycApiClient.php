@@ -5,24 +5,30 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Hash;
 
 /**
- * An "API user" of /api/kyc: one caller (e.g. the KYC portal) with its own token, signing secret
- * and allowed IPs. Managed by super admins; secrets are issued by KycApiClientIssuer.
+ * An "API user" of /api/kyc: one calling server (e.g. the KYC portal) with a username, a password and
+ * its allowed IPs. It logs in at /api/kyc/auth/token for a JWT (KycApiTokens). Not a rSwitch user:
+ * it can never log in to any rSwitch page. Managed by super admins.
  */
 class KycApiClient extends Model
 {
     protected $fillable = [
-        'name', 'token_sha256', 'signing_secret', 'allowed_ips', 'is_active',
+        'name', 'username', 'password', 'allowed_ips', 'is_active',
         'last_used_at', 'last_used_ip', 'created_by',
     ];
 
-    protected $hidden = ['signing_secret', 'token_sha256'];
+    protected $hidden = ['password'];
+
+    /** Same as the column defaults, so a just-created model already has them. */
+    protected $attributes = ['token_version' => 1, 'is_active' => true];
 
     protected function casts(): array
     {
         return [
-            'signing_secret' => 'encrypted',
+            'password'       => 'hashed',
+            'token_version'  => 'integer',
             'allowed_ips'    => 'array',
             'is_active'      => 'boolean',
             'last_used_at'   => 'datetime',
@@ -48,14 +54,27 @@ class KycApiClient extends Model
         return $bin === false ? null : inet_ntop($bin);
     }
 
-    /** The active API user holding this bearer token, if any. One indexed lookup by hash. */
-    public static function findActiveByToken(string $token): ?self
+    public static function findActiveByUsername(string $username): ?self
     {
-        if ($token === '') {
+        if ($username === '') {
             return null;
         }
 
-        return static::where('token_sha256', hash('sha256', $token))->where('is_active', true)->first();
+        return static::where('username', strtolower($username))->where('is_active', true)->first();
+    }
+
+    /** False when no password has been set yet: such a user cannot log in. */
+    public function checkPassword(string $password): bool
+    {
+        $hash = $this->getAttributes()['password'] ?? null;
+
+        return is_string($hash) && $hash !== '' && Hash::check($password, $hash);
+    }
+
+    /** Invalidate every JWT issued so far (their "ver" claim no longer matches). */
+    public function revokeTokens(): void
+    {
+        $this->increment('token_version');
     }
 
     public function allowsIp(string $ip): bool
