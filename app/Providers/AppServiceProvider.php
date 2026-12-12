@@ -86,6 +86,11 @@ class AppServiceProvider extends ServiceProvider
 
         // KYC portal provisioning API: one server, keyed by its IP
         RateLimiter::for('kyc-api', fn (Request $request) => Limit::perMinute(60)->by('kyc-api:' . $request->ip()));
+        // Login: 10 tries a minute per IP and per username (a guessed password from several IPs is still capped).
+        RateLimiter::for('kyc-api-login', fn (Request $request) => [
+            Limit::perMinute(10)->by('kyc-api-login:ip:' . $request->ip()),
+            Limit::perMinute(10)->by('kyc-api-login:user:' . strtolower(mb_substr((string) (is_string($request->input('username')) ? $request->input('username') : ''), 0, 50))),
+        ]);
 
         // API rate limiting
         RateLimiter::for('api', function (Request $request) {

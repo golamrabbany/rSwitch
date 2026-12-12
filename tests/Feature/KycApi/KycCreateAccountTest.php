@@ -50,14 +50,13 @@ class KycCreateAccountTest extends TestCase
         ], $over);
     }
 
-    private int $tick = 0;
 
     /** Each call is signed with its own timestamp, as KYC does for a manual retry (same second = replay = 401). */
     private function create(array $payload, ?string $key = null)
     {
         $key ??= 'kyc-registration-' . substr($payload['reference'], 4);
 
-        return $this->kycCall('POST', '/api/kyc/accounts', $payload, ['Idempotency-Key' => $key], timestamp: time() + $this->tick++);
+        return $this->kycCall('POST', '/api/kyc/accounts', $payload, ['Idempotency-Key' => $key]);
     }
 
     public function test_creates_client_profile_and_sips(): void

@@ -6,17 +6,18 @@ use App\Models\KycApiClient;
 use App\Models\RateGroup;
 use App\Models\SystemSetting;
 use App\Models\User;
+use App\Services\KycApi\KycApiTokens;
 use Illuminate\Testing\TestResponse;
 
 /**
- * Sends requests to /api/kyc/* exactly the way the KYC portal's BillingClient does:
- * bearer token + X-KYC-Timestamp + X-KYC-Signature over METHOD\nPATH?QUERY\nTS\nRAW_BODY.
+ * Sends requests to /api/kyc/* the way the KYC portal does: from the API user's IP, with
+ * Authorization: Bearer <JWT>. The JWT is issued directly (the login endpoint has its own tests).
  */
 trait SignsKycApiRequests
 {
     protected string $kycIp = '10.9.9.9';
-    protected string $kycToken = 'test-token';
-    protected string $kycSecret = 'test-secret';
+    protected string $kycUsername = 'kyc_portal';
+    protected string $kycPassword = 'correct-horse-battery';
     protected ?KycApiClient $kycClient = null;
 
     /** Make the API ready (an active API user, switch on, parent reseller, rate group). Returns the parent. */
@@ -26,10 +27,10 @@ trait SignsKycApiRequests
         $parent = $overrides['parent'] ?? User::factory()->reseller()->create(['status' => 'active', 'currency' => 'BDT']);
 
         $this->kycClient = KycApiClient::create([
-            'name'           => 'KYC portal',
-            'token_sha256'   => hash('sha256', $this->kycToken),
-            'signing_secret' => $this->kycSecret,
-            'allowed_ips'    => [$this->kycIp],
+            'name'        => 'KYC portal',
+            'username'    => $this->kycUsername,
+            'password'    => $this->kycPassword,
+            'allowed_ips' => [$this->kycIp],
         ]);
         SystemSetting::set('kyc_api_enabled', '1');
         SystemSetting::set('kyc_api_parent_id', (string) $parent->id);
@@ -44,10 +45,10 @@ trait SignsKycApiRequests
         return $parent;
     }
 
-    protected static function kycSignature(string $secret, string $method, string $pathAndQuery, string $timestamp, string $body): string
+    /** A fresh access token for the given (default: the configured) API user. */
+    protected function kycJwt(?KycApiClient $client = null): string
     {
-        // Same rule as KYC's App\Services\Billing\BillingClient::signature()
-        return hash_hmac('sha256', strtoupper($method) . "\n" . $pathAndQuery . "\n" . $timestamp . "\n" . $body, $secret);
+        return app(KycApiTokens::class)->issue(($client ?? $this->kycClient)->fresh())['access_token'];
     }
 
     protected function kycCall(
@@ -55,20 +56,17 @@ trait SignsKycApiRequests
         string $uri,
         ?array $payload = null,
         array $headers = [],
-        ?int $timestamp = null,
         int $jsonFlags = 0,
-        ?string $signBody = null,
     ): TestResponse {
         $body = $payload === null ? '' : json_encode($payload, $jsonFlags);
-        $ts = (string) ($timestamp ?? time());
 
         $headers = array_merge([
-            'Authorization'   => 'Bearer ' . $this->kycToken,
-            'Content-Type'    => 'application/json',
-            'Accept'          => 'application/json',
-            'X-KYC-Timestamp' => $ts,
-            'X-KYC-Signature' => self::kycSignature($this->kycSecret, $method, $uri, $ts, $signBody ?? $body),
+            'Content-Type' => 'application/json',
+            'Accept'       => 'application/json',
         ], $headers);
+        if (! array_key_exists('Authorization', $headers)) {
+            $headers['Authorization'] = 'Bearer ' . $this->kycJwt();
+        }
 
         $server = ['REMOTE_ADDR' => $this->kycIp];
         foreach ($headers as $name => $value) {

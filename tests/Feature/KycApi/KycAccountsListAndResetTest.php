@@ -14,7 +14,6 @@ class KycAccountsListAndResetTest extends TestCase
 {
     use RefreshDatabase, SignsKycApiRequests;
 
-    private int $tick = 0;
 
     protected function setUp(): void
     {
@@ -28,7 +27,7 @@ class KycAccountsListAndResetTest extends TestCase
 
     private function kyc(string $method, string $uri, ?array $payload = null, array $headers = [])
     {
-        return $this->kycCall($method, $uri, $payload, $headers, timestamp: time() + $this->tick++);
+        return $this->kycCall($method, $uri, $payload, $headers);
     }
 
     /** Create one KYC customer with two numbers through the API itself. */

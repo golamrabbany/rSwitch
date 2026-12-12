@@ -4,29 +4,25 @@ namespace App\Http\Middleware;
 
 use App\Models\KycApiClient;
 use App\Services\KycApi\KycApiSettings;
+use App\Services\KycApi\KycApiTokens;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Gate for /api/kyc/*. The caller is an API user (kyc_api_clients, managed in the admin panel):
- * its bearer token names it, the request must come from one of ITS IPs and be signed with ITS
- * secret, and each signed request is accepted once.
+ * Gate for /api/kyc/* (all routes except the login). The caller is an API user (kyc_api_clients):
+ * it presents the JWT it got from /api/kyc/auth/token, and the request must come from one of that
+ * API user's IPs.
  *
- * Order: ready -> IP on any active API user -> token -> IP on this API user -> timestamp ->
- * signature -> replay. Token/timestamp/signature/replay failures all answer the same 401 so a
- * caller cannot tell which part was wrong; the reason is logged (never token, secret,
- * signature or body).
+ * Order: ready -> IP on any active API user -> JWT valid (signature, iss, aud, time, user active,
+ * token_version) -> IP on this API user. Every JWT failure answers the same 401; the reason is
+ * logged (never the token).
  */
 class VerifyKycApiRequest
 {
-    public const TIMESTAMP_HEADER = 'X-KYC-Timestamp';
-    public const SIGNATURE_HEADER = 'X-KYC-Signature';
-
-    public function __construct(private KycApiSettings $settings) {}
+    public function __construct(private KycApiSettings $settings, private KycApiTokens $tokens) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -39,33 +35,13 @@ class VerifyKycApiRequest
             return $this->reject($request, 'ip_not_allowed', 403, 'Forbidden.');
         }
 
-        $client = KycApiClient::findActiveByToken((string) $request->bearerToken());
+        $client = $this->tokens->verify((string) $request->bearerToken());
         if ($client === null) {
             return $this->reject($request, 'bad_token');
         }
 
         if (! $client->allowsIp($ip)) {
             return $this->reject($request, 'ip_not_for_client', 403, 'Forbidden.', $client);
-        }
-
-        $timestamp = (string) $request->header(self::TIMESTAMP_HEADER, '');
-        if (! ctype_digit($timestamp) || abs(time() - (int) $timestamp) > (int) config('kyc_api.max_clock_skew_seconds', 300)) {
-            return $this->reject($request, 'bad_timestamp', client: $client);
-        }
-
-        $signature = strtolower((string) $request->header(self::SIGNATURE_HEADER, ''));
-        $expected = hash_hmac(
-            'sha256',
-            strtoupper($request->getMethod()) . "\n" . $request->getRequestUri() . "\n" . $timestamp . "\n" . $request->getContent(),
-            (string) $client->signing_secret
-        );
-        if ($signature === '' || ! hash_equals($expected, $signature)) {
-            return $this->reject($request, 'bad_signature', client: $client);
-        }
-
-        // Accept each signature once. add() is atomic: only the first caller stores the key.
-        if (! Cache::add('kycapi:sig:' . $signature, 1, (int) config('kyc_api.replay_ttl_seconds', 600))) {
-            return $this->reject($request, 'replayed', client: $client);
         }
 
         $client->touchUsed($ip);

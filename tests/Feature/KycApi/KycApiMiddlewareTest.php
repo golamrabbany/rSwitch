@@ -4,6 +4,8 @@ namespace Tests\Feature\KycApi;
 
 use App\Models\KycApiClient;
 use App\Models\SystemSetting;
+use App\Services\KycApi\JwtCodec;
+use App\Services\KycApi\KycApiTokens;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Tests\Concerns\SignsKycApiRequests;
@@ -31,12 +33,14 @@ class KycApiMiddlewareTest extends TestCase
         $this->assertSame('{"message":"Unauthorized."}', $response->getContent());
     }
 
-    public function test_known_vector_matches_kyc_formula(): void
+    private function bearer(string $jwt): array
     {
-        $this->assertSame(
-            'c7473ab211922c65aec16d3659ccf400487045c84c3fbd680aea9b6297a7129a',
-            self::kycSignature('test-secret', 'POST', '/api/kyc/accounts', '1700000000', '{"a":1}')
-        );
+        return ['Authorization' => 'Bearer ' . $jwt];
+    }
+
+    private function secondClient(string $ip = '10.8.8.8'): KycApiClient
+    {
+        return KycApiClient::create(['name' => 'Second', 'username' => 'second', 'password' => 'another-long-password', 'allowed_ips' => [$ip]]);
     }
 
     public function test_valid_get_with_query_passes(): void
@@ -54,6 +58,13 @@ class KycApiMiddlewareTest extends TestCase
         $this->kycCall('POST', self::PROBE, ['full_name' => 'মোঃ রহিম'], jsonFlags: JSON_UNESCAPED_UNICODE)->assertOk();
     }
 
+    public function test_same_token_works_for_many_calls(): void
+    {
+        $jwt = $this->kycJwt();
+        $this->kycCall('POST', self::PROBE, ['a' => 1], $this->bearer($jwt))->assertOk();
+        $this->kycCall('POST', self::PROBE, ['a' => 1], $this->bearer($jwt))->assertOk();
+    }
+
     public function test_503_when_not_ready(): void
     {
         SystemSetting::set('kyc_api_enabled', '0');
@@ -64,119 +75,91 @@ class KycApiMiddlewareTest extends TestCase
 
     public function test_403_from_other_ip(): void
     {
-        $this->kycIp = '10.0.0.1'; // request comes from here; allowlist still holds 10.9.9.9
+        $this->kycIp = '10.0.0.1';
         $r = $this->kycCall('GET', self::PROBE);
         $r->assertStatus(403);
         $this->assertSame('{"message":"Forbidden."}', $r->getContent());
     }
 
-    public function test_401_wrong_token(): void
-    {
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: ['Authorization' => 'Bearer nope']));
-    }
-
-    public function test_401_missing_token(): void
+    public function test_401_missing_bearer(): void
     {
         $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: ['Authorization' => null]));
     }
 
-    public function test_401_missing_signature(): void
+    public function test_401_garbage_bearer(): void
     {
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: ['X-KYC-Signature' => null]));
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer('not.a.jwt')));
     }
 
-    public function test_401_tampered_body(): void
+    public function test_401_expired_bearer(): void
     {
-        $this->assertUnauthorized($this->kycCall('POST', self::PROBE, ['a' => 2], signBody: '{"a":1}'));
+        $jwt = $this->kycJwt();
+        $this->travel(KycApiTokens::TTL_SECONDS + 31)->seconds();
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer($jwt)));
     }
 
-    public function test_401_tampered_query(): void
+    public function test_401_token_signed_with_other_key(): void
     {
-        $ts = (string) time();
-        $sig = self::kycSignature($this->kycSecret, 'GET', self::PROBE . '?from=1', $ts, '');
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE . '?from=2', headers: ['X-KYC-Timestamp' => $ts, 'X-KYC-Signature' => $sig]));
+        $claims = JwtCodec::decode($this->kycJwt(), KycApiTokens::key());
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer(JwtCodec::encode($claims, 'guessed-key'))));
     }
 
-    public function test_401_timestamp_too_old(): void
+    public function test_401_jwt_after_password_change(): void
     {
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, timestamp: time() - 301));
+        $jwt = $this->kycJwt();
+        $this->kycClient->update(['password' => 'brand-new-password']);
+        $this->kycClient->revokeTokens();
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer($jwt)));
     }
 
-    public function test_401_timestamp_in_future(): void
+    public function test_401_jwt_of_disabled_client(): void
     {
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, timestamp: time() + 301));
-    }
-
-    public function test_401_non_numeric_timestamp(): void
-    {
-        $ts = 'abc';
-        $sig = self::kycSignature($this->kycSecret, 'GET', self::PROBE, $ts, '');
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: ['X-KYC-Timestamp' => $ts, 'X-KYC-Signature' => $sig]));
-    }
-
-    public function test_401_replayed_request(): void
-    {
-        $ts = time();
-        $this->kycCall('POST', self::PROBE, ['a' => 1], timestamp: $ts)->assertOk();
-        $this->assertUnauthorized($this->kycCall('POST', self::PROBE, ['a' => 1], timestamp: $ts));
-    }
-
-    private function secondClient(string $ip = '10.8.8.8'): KycApiClient
-    {
-        return KycApiClient::create([
-            'name'           => 'Second portal',
-            'token_sha256'   => hash('sha256', 'token-b'),
-            'signing_secret' => 'secret-b',
-            'allowed_ips'    => [$ip],
-        ]);
-    }
-
-    public function test_401_token_of_disabled_client(): void
-    {
+        $jwt = $this->kycJwt();
         $this->kycClient->update(['is_active' => false]);
-        // Still "ready" thanks to another active client, so this isolates the token check.
-        $this->secondClient($this->kycIp);
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE));
+        $this->secondClient($this->kycIp); // keeps the API ready and the IP allowed: isolates the token check
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer($jwt)));
     }
 
-    public function test_403_valid_token_from_ip_of_another_client(): void
+    public function test_401_jwt_of_deleted_client(): void
+    {
+        $jwt = $this->kycJwt();
+        $this->secondClient($this->kycIp);
+        $this->kycClient->delete();
+        $this->assertUnauthorized($this->kycCall('GET', self::PROBE, headers: $this->bearer($jwt)));
+    }
+
+    public function test_403_valid_jwt_from_ip_of_another_client(): void
     {
         $this->secondClient('10.8.8.8');
-        $this->kycIp = '10.8.8.8'; // B's IP, A's token + A's secret
+        $this->kycIp = '10.8.8.8';
         $r = $this->kycCall('GET', self::PROBE);
         $r->assertStatus(403);
         $this->assertSame('{"message":"Forbidden."}', $r->getContent());
     }
 
-    public function test_two_clients_each_sign_with_own_secret(): void
+    public function test_each_client_gets_its_own_identity(): void
     {
         $b = $this->secondClient('10.8.8.8');
         $this->kycIp = '10.8.8.8';
-        $this->kycToken = 'token-b';
-
-        $this->kycSecret = 'secret-b';
-        $this->kycCall('GET', self::PROBE . '?n=1')->assertOk()->assertJson(['client' => $b->id]);
-
-        $this->kycSecret = 'test-secret'; // A's secret with B's token
-        $this->assertUnauthorized($this->kycCall('GET', self::PROBE . '?n=2'));
+        $this->kycCall('GET', self::PROBE, headers: $this->bearer($this->kycJwt($b)))->assertOk()->assertJson(['client' => $b->id]);
     }
 
-    public function test_pass_sets_last_used(): void
+    public function test_client_attached_and_last_used(): void
     {
         $this->assertNull($this->kycClient->fresh()->last_used_at);
-        $this->kycCall('GET', self::PROBE)->assertOk();
+        $this->kycCall('GET', self::PROBE)->assertOk()->assertJson(['client' => $this->kycClient->id]);
         $this->assertNotNull($this->kycClient->fresh()->last_used_at);
         $this->assertSame($this->kycIp, $this->kycClient->fresh()->last_used_ip);
     }
 
-    public function test_client_attached_to_request(): void
-    {
-        $this->kycCall('GET', self::PROBE)->assertOk()->assertJson(['client' => $this->kycClient->id]);
-    }
-
     public function test_rejected_call_does_not_touch_last_used(): void
     {
-        $this->kycCall('GET', self::PROBE, headers: ['X-KYC-Signature' => 'bad'])->assertStatus(401);
+        $this->kycCall('GET', self::PROBE, headers: $this->bearer('bad'))->assertStatus(401);
         $this->assertNull($this->kycClient->fresh()->last_used_at);
+    }
+
+    public function test_old_signature_headers_are_ignored(): void
+    {
+        $this->kycCall('GET', self::PROBE, headers: ['X-KYC-Timestamp' => '1', 'X-KYC-Signature' => 'junk'])->assertOk();
     }
 }

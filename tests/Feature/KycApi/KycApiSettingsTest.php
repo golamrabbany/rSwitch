@@ -33,10 +33,10 @@ class KycApiSettingsTest extends TestCase
     {
         $parent ??= User::factory()->reseller()->create(['status' => 'active']);
         KycApiClient::create([
-            'name'           => 'KYC portal',
-            'token_sha256'   => hash('sha256', 'test-token'),
-            'signing_secret' => 'test-secret',
-            'allowed_ips'    => ['10.9.9.9'],
+            'name'        => 'KYC portal',
+            'username'    => 'kyc_portal',
+            'password'    => 'correct-horse-battery',
+            'allowed_ips' => ['10.9.9.9'],
         ]);
         SystemSetting::set('kyc_api_enabled', '1');
         SystemSetting::set('kyc_api_parent_id', (string) $parent->id);

@@ -39,7 +39,7 @@ class KycApiClientAdminTest extends TestCase
 
     private function probe(int $n): \Illuminate\Testing\TestResponse
     {
-        return $this->kycCall('GET', '/api/kyc/_probe?n=' . $n, timestamp: time() + $n);
+        return $this->kycCall('GET', '/api/kyc/_probe?n=' . $n);
     }
 
     public function test_admin_role_gets_403(): void

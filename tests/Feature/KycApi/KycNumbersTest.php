@@ -105,7 +105,7 @@ class KycNumbersTest extends TestCase
         \App\Models\Did::factory()->create(['number' => '+8809603000003']);
 
         foreach (['09603000001', '09603000002', '09603000003'] as $n) {
-            $this->kycCall('GET', "/api/kyc/numbers/{$n}", timestamp: time() + (int) substr($n, -1))
+            $this->kycCall('GET', "/api/kyc/numbers/{$n}")
                 ->assertOk()->assertJson(['free' => false]);
         }
         $this->assertSame('09603000004', app(NumberAllocator::class)->nextFree('09603000001'));

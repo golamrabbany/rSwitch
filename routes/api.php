@@ -34,6 +34,9 @@ Route::prefix('v1')->middleware(['auth:sanctum', 'throttle:api'])->group(functio
 });
 
 // KYC portal provisioning API: one server, signed requests (see VerifyKycApiRequest).
+// KYC portal login: username + password -> 15-minute JWT (checks its own readiness and IPs).
+Route::post('kyc/auth/token', [Kyc\AuthTokenController::class, 'store'])->middleware('throttle:kyc-api-login');
+
 Route::prefix('kyc')->middleware(['kyc.api', 'throttle:kyc-api'])->group(function () {
     Route::get('accounts', [Kyc\AccountController::class, 'index']);
     Route::post('accounts', [Kyc\AccountController::class, 'store']);
