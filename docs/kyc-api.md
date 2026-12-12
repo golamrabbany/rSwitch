@@ -3,6 +3,12 @@
 The RG KYC portal (separate server) calls rSwitch when a KYC admin approves a customer. rSwitch
 creates the client and its SIP accounts. Design: `docs/superpowers/specs/2026-12-12-kyc-provisioning-api-design.md`.
 
+## Documentation
+
+Developer reference (endpoints, examples, errors): `resources/docs/kyc-api-reference.html`, served to super
+admins at **Admin Management → KYC API Users → API documentation** (`/admin/kyc-api-clients/docs`). API users
+are added and edited in a modal on that list page.
+
 ## Authentication
 
 `POST /api/kyc/auth/token` with `{"username": "...", "password": "..."}` from a whitelisted IP returns

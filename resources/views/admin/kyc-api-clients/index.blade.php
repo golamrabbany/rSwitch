@@ -13,11 +13,15 @@
                 <h2 class="page-title">KYC API users</h2>
                 <p class="page-subtitle">Servers that call <code>/api/kyc</code>. Each logs in with its username and password for a 15-minute token, only from its own IPs. API users cannot sign in to rSwitch.</p>
             </div>
-            <div class="page-actions">
-                <a href="{{ route('admin.kyc-api-clients.create') }}" class="btn-action-primary-admin inline-flex items-center gap-1.5 whitespace-nowrap">
+            <div class="page-actions flex items-center gap-2">
+                <a href="{{ route('admin.kyc-api-clients.docs') }}" target="_blank" rel="noopener" class="btn-secondary inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+                    API documentation
+                </a>
+                <button type="button" @click="$dispatch('kyc-form', { mode: 'create' })" class="btn-action-primary-admin inline-flex items-center gap-1.5 whitespace-nowrap">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                     New API user
-                </a>
+                </button>
             </div>
         </div>
 
@@ -116,7 +120,7 @@
                                                 class="inline-flex items-center rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-700 hover:bg-indigo-100"
                                                 :class="copied === 'ip{{ $c->id }}-{{ $loop->index }}' ? 'bg-emerald-100 text-emerald-800' : ''">{{ $ip }}</button>
                                     @empty
-                                        <a href="{{ route('admin.kyc-api-clients.edit', $c) }}" class="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-500 px-1.5 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-50">
+                                        <a href="{{ route('admin.kyc-api-clients.edit', $c) }}" @click.prevent="$dispatch('kyc-form', { mode: 'edit', id: {{ $c->id }} })" class="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-500 px-1.5 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-50">
                                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
                                             Add IP
                                         </a>
@@ -146,7 +150,7 @@
                                             class="p-1.5 rounded-md text-indigo-600 opacity-60 group-hover:opacity-100 hover:bg-indigo-100">
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
                                     </button>
-                                    <a href="{{ route('admin.kyc-api-clients.edit', $c) }}" title="Edit name, username, IPs"
+                                    <a href="{{ route('admin.kyc-api-clients.edit', $c) }}" @click.prevent="$dispatch('kyc-form', { mode: 'edit', id: {{ $c->id }} })" title="Edit name, username, IPs"
                                        class="p-1.5 rounded-md text-amber-600 opacity-60 group-hover:opacity-100 hover:bg-amber-100">
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                                     </a>
@@ -170,13 +174,15 @@
                     @empty
                         <tr>
                             <td colspan="7" class="text-center py-12 text-gray-500">
-                                No API users yet. <a href="{{ route('admin.kyc-api-clients.create') }}" class="text-indigo-600 hover:text-indigo-800">Create the first one</a>.
+                                No API users yet. <button type="button" @click="$dispatch('kyc-form', { mode: 'create' })" class="text-indigo-600 hover:text-indigo-800">Create the first one</button>.
                             </td>
                         </tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
+
+        @include('admin.kyc-api-clients._form-modal', ['clients' => $clients, 'form' => $form])
 
         {{-- Set password dialog --}}
         <div x-show="pw.open" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">

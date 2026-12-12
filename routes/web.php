@@ -95,6 +95,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:super_admin', 
     Route::put('settings', [Admin\SystemSettingController::class, 'update'])->name('settings.update');
 
     // KYC API users (callers of /api/kyc)
+    Route::get('kyc-api-clients/docs', [Admin\KycApiClientController::class, 'docs'])->name('kyc-api-clients.docs');
     Route::resource('kyc-api-clients', Admin\KycApiClientController::class)->except('show');
     Route::post('kyc-api-clients/{kyc_api_client}/toggle', [Admin\KycApiClientController::class, 'toggle'])->name('kyc-api-clients.toggle');
     Route::post('kyc-api-clients/{kyc_api_client}/password', [Admin\KycApiClientController::class, 'password'])->name('kyc-api-clients.password');

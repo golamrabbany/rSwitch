@@ -30,8 +30,9 @@ class KycApiClientController extends Controller
         $clients = KycApiClient::withCount('accounts')->orderBy('name')->get();
         $secrets = $request->session()->get(self::SECRETS_FLASH);
         $setup = $this->setupSteps($clients);
+        $form = $this->formState($request, $clients);
 
-        $response = response()->view('admin.kyc-api-clients.index', compact('clients', 'secrets', 'setup'));
+        $response = response()->view('admin.kyc-api-clients.index', compact('clients', 'secrets', 'setup', 'form'));
         if ($secrets !== null) {
             // A page holding a password must not be kept by the browser or a proxy.
             $response->headers->set('Cache-Control', 'no-store, private');
@@ -54,7 +55,7 @@ class KycApiClientController extends Controller
         $settingsUrl = route('admin.settings.index');
 
         $steps = [
-            ['label' => 'An active API user', 'done' => $active->isNotEmpty(), 'hint' => 'Create one with "New API user".', 'url' => route('admin.kyc-api-clients.create')],
+            ['label' => 'An active API user', 'done' => $active->isNotEmpty(), 'hint' => 'Create one with "New API user".', 'url' => route('admin.kyc-api-clients.index', ['modal' => 'create'])],
             ['label' => 'Its password is set', 'done' => $withPassword->isNotEmpty(), 'hint' => 'Use the key button on its row.', 'url' => ''],
             ['label' => "The KYC server's IP is allowed", 'done' => $withIp->isNotEmpty(), 'hint' => 'Edit the API user and add the public IP.', 'url' => ''],
             ['label' => 'Rate group chosen', 'done' => $settings->parent() !== null && $settings->rateGroupId() !== null, 'hint' => 'System Settings → KYC API.', 'url' => $settingsUrl],
@@ -64,9 +65,44 @@ class KycApiClientController extends Controller
         return ['ready' => $settings->isReady() && $withPassword->intersect($withIp)->isNotEmpty(), 'steps' => $steps];
     }
 
-    public function create(): View
+    /** Which add/edit modal opens on the list, with the input and errors of a failed save. */
+    private function formState(Request $request, $clients): array
     {
-        return view('admin.kyc-api-clients.create');
+        $errors = $request->session()->get('errors')?->getBag('default');
+        $failed = $errors !== null && $errors->any() && is_string(old('_form'));
+
+        $open = match (true) {
+            $failed => old('_form'),
+            $request->query('modal') === 'create' => 'create',
+            $clients->contains('id', (int) $request->query('edit')) => 'edit:' . (int) $request->query('edit'),
+            default => null,
+        };
+
+        return [
+            'open'   => $open,
+            'old'    => $failed ? [
+                'name'        => (string) old('name', ''),
+                'username'    => (string) old('username', ''),
+                'allowed_ips' => (string) old('allowed_ips', ''),
+                'generate'    => (bool) old('generate_password'),
+            ] : null,
+            'errors' => $failed ? array_map(fn ($m) => $m[0], $errors->getMessages()) : (object) [],
+        ];
+    }
+
+    /** The old page addresses now open the modal on the list. */
+    public function create(): RedirectResponse
+    {
+        return redirect()->route('admin.kyc-api-clients.index', ['modal' => 'create']);
+    }
+
+    /** API reference for the KYC portal's developer (the same page as docs, served inside rSwitch). */
+    public function docs(): Response
+    {
+        return response(file_get_contents(resource_path('docs/kyc-api-reference.html')), 200, [
+            'Content-Type'  => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store, private',
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -84,9 +120,9 @@ class KycApiClientController extends Controller
         return $this->withSecrets($client, $password, 'API user created. Copy the values below now: the password will not be shown again.');
     }
 
-    public function edit(KycApiClient $kycApiClient): View
+    public function edit(KycApiClient $kycApiClient): RedirectResponse
     {
-        return view('admin.kyc-api-clients.edit', ['client' => $kycApiClient]);
+        return redirect()->route('admin.kyc-api-clients.index', ['edit' => $kycApiClient->id]);
     }
 
     public function update(Request $request, KycApiClient $kycApiClient): RedirectResponse

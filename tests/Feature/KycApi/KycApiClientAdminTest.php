@@ -258,6 +258,66 @@ class KycApiClientAdminTest extends TestCase
         Log::shouldNotHaveReceived('info', fn ($m, $c = []) => str_contains(json_encode($c), 'typed-pass'));
     }
 
+    public function test_create_and_edit_pages_open_the_modal_on_the_list(): void
+    {
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.create'))
+            ->assertRedirect(route('admin.kyc-api-clients.index', ['modal' => 'create']));
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.edit', $this->kycClient))
+            ->assertRedirect(route('admin.kyc-api-clients.index', ['edit' => $this->kycClient->id]));
+    }
+
+    public function test_list_page_holds_the_form_modal(): void
+    {
+        $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index', ['edit' => $this->kycClient->id]))->assertOk()->getContent();
+        $this->assertStringContainsString('kycApiForm(', $html);
+        $this->assertStringContainsString(route('admin.kyc-api-clients.store'), $html);
+        $this->assertStringContainsString('\u0022open\u0022:\u0022edit:' . $this->kycClient->id . '\u0022', $html);
+    }
+
+    public function test_failed_create_reopens_modal_with_input_and_errors(): void
+    {
+        $this->actingAs($this->admin)->from(route('admin.kyc-api-clients.index'))
+            ->post(route('admin.kyc-api-clients.store'), ['_form' => 'create', 'name' => 'Staging portal', 'username' => 'staging_portal', 'allowed_ips' => '300.1.1.1', 'generate_password' => '1'])
+            ->assertRedirect(route('admin.kyc-api-clients.index'));
+
+        $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->getContent();
+        $this->assertStringContainsString('\u0022open\u0022:\u0022create\u0022', $html);
+        $this->assertStringContainsString('Staging portal', $html);
+        $this->assertStringContainsString('Not a valid IP address: 300.1.1.1', $html);
+        $this->assertSame(1, KycApiClient::count());
+    }
+
+    public function test_failed_edit_reopens_that_users_modal(): void
+    {
+        $this->actingAs($this->admin)->from(route('admin.kyc-api-clients.index'))
+            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['_form' => 'edit:' . $this->kycClient->id, 'name' => 'KYC portal', 'username' => 'Bad Name', 'allowed_ips' => $this->kycIp])
+            ->assertRedirect(route('admin.kyc-api-clients.index'));
+
+        $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->getContent();
+        $this->assertStringContainsString('\u0022open\u0022:\u0022edit:' . $this->kycClient->id . '\u0022', $html);
+        $this->assertStringContainsString('lower-case letters', $html);
+    }
+
+    public function test_docs_page_for_super_admin_only(): void
+    {
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.docs'))
+            ->assertOk()
+            ->assertSee('/kyc/auth/token')
+            ->assertSee('/kyc/numbers/check')
+            ->assertHeader('Cache-Control', 'no-store, private');
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $admin->assignRole('admin');
+        $this->actingAs($admin)->get(route('admin.kyc-api-clients.docs'))->assertForbidden();
+    }
+
+    public function test_list_links_to_docs(): void
+    {
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))
+            ->assertSee(route('admin.kyc-api-clients.docs'), false)
+            ->assertSee('API documentation');
+    }
+
     public function test_sidebar_lists_kyc_api_users_under_admin_management(): void
     {
         $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->assertOk()->getContent();
