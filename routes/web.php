@@ -94,6 +94,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:super_admin', 
     Route::get('settings', [Admin\SystemSettingController::class, 'index'])->name('settings.index');
     Route::put('settings', [Admin\SystemSettingController::class, 'update'])->name('settings.update');
 
+    // KYC API users (callers of /api/kyc)
+    Route::resource('kyc-api-clients', Admin\KycApiClientController::class)->except('show');
+    Route::post('kyc-api-clients/{kyc_api_client}/toggle', [Admin\KycApiClientController::class, 'toggle'])->name('kyc-api-clients.toggle');
+    Route::post('kyc-api-clients/{kyc_api_client}/rotate-token', [Admin\KycApiClientController::class, 'rotateToken'])->name('kyc-api-clients.rotate-token');
+    Route::post('kyc-api-clients/{kyc_api_client}/rotate-secret', [Admin\KycApiClientController::class, 'rotateSecret'])->name('kyc-api-clients.rotate-secret');
+
     // Webhook endpoints
     Route::resource('webhooks', Admin\WebhookEndpointController::class);
     Route::post('webhooks/{webhook}/regenerate-secret', [Admin\WebhookEndpointController::class, 'regenerateSecret'])->name('webhooks.regenerate-secret');

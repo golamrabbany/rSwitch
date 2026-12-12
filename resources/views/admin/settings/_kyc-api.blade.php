@@ -5,7 +5,6 @@
     $resellers = \App\Models\User::where('role', 'reseller')->where('status', 'active')->orderBy('name')->get(['id', 'name']);
     $rateGroups = \App\Models\RateGroup::orderBy('name')->get(['id', 'name']);
     $activeClients = \App\Models\KycApiClient::where('is_active', true)->count();
-    $clientsUrl = \Illuminate\Support\Facades\Route::has('admin.kyc-api-clients.index') ? route('admin.kyc-api-clients.index') : null;
     $ready = app(\App\Services\KycApi\KycApiSettings::class)->isReady();
 @endphp
 <div class="form-card-body space-y-4">
@@ -17,9 +16,7 @@
         @else
             Not available: switch it on and choose an active reseller and a rate group.
         @endif
-        @if ($clientsUrl)
-            <a href="{{ $clientsUrl }}" class="ml-1 font-medium text-indigo-600 hover:text-indigo-800">Manage API users ({{ $activeClients }} active)</a>
-        @endif
+        <a href="{{ route('admin.kyc-api-clients.index') }}" class="ml-1 font-medium text-indigo-600 hover:text-indigo-800">Manage API users ({{ $activeClients }} active)</a>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

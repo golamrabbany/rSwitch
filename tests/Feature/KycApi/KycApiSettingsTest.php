@@ -123,7 +123,9 @@ class KycApiSettingsTest extends TestCase
             ->get(route('admin.settings.index'))
             ->assertOk()
             ->assertSee('KYC API')
-            ->assertSee('settings[kyc_api_parent_id]', false);
+            ->assertSee('settings[kyc_api_parent_id]', false)
+            ->assertSee('no active API user yet')
+            ->assertSee(route('admin.kyc-api-clients.index'), false);
     }
 
     public function test_settings_update_rejects_unknown_rate_group(): void
