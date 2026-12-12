@@ -83,7 +83,36 @@ class KycApiClientAdminTest extends TestCase
     public function test_list_flags_user_without_password(): void
     {
         $this->kycClient->forceFill(['password' => null])->save();
-        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->assertSee('No password set');
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))
+            ->assertSee('Set password')
+            ->assertSee('Incomplete')
+            ->assertSee('Not accepting requests yet');
+    }
+
+    public function test_list_shows_live_when_everything_is_set(): void
+    {
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))
+            ->assertSee('the KYC API is accepting requests')
+            ->assertDontSee('Not accepting requests yet');
+    }
+
+    public function test_checklist_names_the_missing_ip(): void
+    {
+        $this->kycClient->update(['allowed_ips' => []]);
+        $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))
+            ->assertSee('Not accepting requests yet')
+            ->assertSee('Add IP');
+    }
+
+    public function test_short_typed_password_reopens_dialog_with_error(): void
+    {
+        $this->actingAs($this->admin)->from(route('admin.kyc-api-clients.index'))
+            ->post(route('admin.kyc-api-clients.password', $this->kycClient), ['password' => 'short', '_client' => $this->kycClient->id])
+            ->assertRedirect(route('admin.kyc-api-clients.index'));
+
+        $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->getContent();
+        $this->assertStringContainsString('kycApiUsers(' . $this->kycClient->id . ')', $html);
+        $this->assertStringContainsString('at least 12 characters', $html);
     }
 
     public function test_store_with_typed_password_then_login_works(): void

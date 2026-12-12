@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\KycApiClient;
 use App\Services\AuditService;
+use App\Models\SystemSetting;
 use App\Services\KycApi\KycApiCredentials;
+use App\Services\KycApi\KycApiSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,14 +29,39 @@ class KycApiClientController extends Controller
     {
         $clients = KycApiClient::withCount('accounts')->orderBy('name')->get();
         $secrets = $request->session()->get(self::SECRETS_FLASH);
+        $setup = $this->setupSteps($clients);
 
-        $response = response()->view('admin.kyc-api-clients.index', compact('clients', 'secrets'));
+        $response = response()->view('admin.kyc-api-clients.index', compact('clients', 'secrets', 'setup'));
         if ($secrets !== null) {
             // A page holding a password must not be kept by the browser or a proxy.
             $response->headers->set('Cache-Control', 'no-store, private');
         }
 
         return $response;
+    }
+
+    /**
+     * What still stops the API from accepting calls, for the checklist at the top of the list.
+     *
+     * @return array{ready: bool, steps: list<array{label: string, done: bool, hint: string, url: string}>}
+     */
+    private function setupSteps($clients): array
+    {
+        $settings = app(KycApiSettings::class);
+        $active = $clients->where('is_active', true);
+        $withPassword = $active->filter(fn (KycApiClient $c) => ! empty($c->getAttributes()['password']));
+        $withIp = $active->filter(fn (KycApiClient $c) => $c->allowed_ips !== []);
+        $settingsUrl = route('admin.settings.index');
+
+        $steps = [
+            ['label' => 'An active API user', 'done' => $active->isNotEmpty(), 'hint' => 'Create one with "New API user".', 'url' => route('admin.kyc-api-clients.create')],
+            ['label' => 'Its password is set', 'done' => $withPassword->isNotEmpty(), 'hint' => 'Use the key button on its row.', 'url' => ''],
+            ['label' => "The KYC server's IP is allowed", 'done' => $withIp->isNotEmpty(), 'hint' => 'Edit the API user and add the public IP.', 'url' => ''],
+            ['label' => 'Reseller and rate group chosen', 'done' => $settings->parent() !== null && $settings->rateGroupId() !== null, 'hint' => 'System Settings → KYC API.', 'url' => $settingsUrl],
+            ['label' => 'API switched on', 'done' => (bool) SystemSetting::get('kyc_api_enabled', false), 'hint' => 'System Settings → KYC API → Enable.', 'url' => $settingsUrl],
+        ];
+
+        return ['ready' => $settings->isReady() && $withPassword->intersect($withIp)->isNotEmpty(), 'steps' => $steps];
     }
 
     public function create(): View
