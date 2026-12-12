@@ -3,7 +3,19 @@
 The RG KYC portal (separate server) calls rSwitch when a KYC admin approves a customer. rSwitch
 creates the client and its SIP accounts. Design: `docs/superpowers/specs/2026-12-12-kyc-provisioning-api-design.md`.
 
-## Endpoints (all under `/api/kyc`, all signed)
+## Authentication
+
+`POST /api/kyc/auth/token` with `{"username": "...", "password": "..."}` from a whitelisted IP returns
+`{"access_token": "<JWT>", "token_type": "Bearer", "expires_in": 900}`. Every other call sends
+`Authorization: Bearer <JWT>`. The JWT is HS256, signed with a key derived from `APP_KEY`, with `iss` =
+`APP_URL`, `aud` = `kyc-api`, a 15-minute `exp`, and the API user's `token_version`. Setting a new password
+or disabling the user bumps `token_version`, which cancels its tokens at once. **Rotating `APP_KEY` also
+cancels every token** (callers just log in again). Login: 10 tries a minute per IP, and per username
+counting only whitelisted IPs, so an outsider cannot lock the KYC server out.
+
+API users are only for this API: they live in `kyc_api_clients`, not `users`, and cannot log in to any page.
+
+## Endpoints (all under `/api/kyc`, all need the Bearer token)
 
 | Method & path | What it does |
 |---|---|
@@ -16,25 +28,21 @@ creates the client and its SIP accounts. Design: `docs/superpowers/specs/2026-12
 ## Switching it on
 
 1. **API user** — rSwitch super admin → sidebar **Admin Management → KYC API Users** (also linked from
-   System Settings → KYC API) → **New API user**: a name and the KYC server's **public** IP(s). rSwitch then shows, once, the lines for the KYC
-   portal `.env`: `BILLING_API_URL`, `BILLING_API_TOKEN`, `BILLING_API_SIGNING_SECRET`; run `php artisan config:cache`
-   there. rSwitch keeps only the token's SHA-256 and the secret encrypted. Each API user has its own token, secret
-   and IPs; the page also disables users and issues a new token or secret (the old one stops at once).
-   *Upgrading a server that used `.env` credentials (`KYC_API_*`)* — in this order, keeping the `KYC_API_*` lines
-   in `.env` until step 5:
-   1. copy the code, then **immediately** `php artisan migrate --force` (until the table exists, System Settings
-      returns 500);
-   2. `php artisan config:cache` (the import reads `kyc_api.legacy.*`, which the old cached config lacks);
-   3. `php artisan kyc-api:import-env-client "KYC portal"` — the KYC server's values keep working. Between
-      `migrate` and this step the API answers 503 (no API user yet);
-   4. check Admin → KYC API users shows it with the right IP;
-   5. only then remove the `KYC_API_*` lines and `php artisan config:cache` again. Removing them before the
-      import loses the credentials, and the KYC server then needs new values.
+   System Settings → KYC API) → **New API user**: a name, a username, a typed or generated password and the KYC
+   server's **public** IP(s). rSwitch then shows, once, the lines for the KYC portal `.env`:
+   `BILLING_API_URL`, `BILLING_API_USERNAME`, `BILLING_API_PASSWORD`; run `php artisan config:cache` there.
+   rSwitch keeps only the password hash. The list page also sets a **New password**, disables or deletes users.
+   *Upgrading a server from the token + signing version* (RG, Dec 2026): copy the code, `php artisan migrate
+   --force` (migration `000006` adds `username`/`password`/`token_version`, derives the username from the name —
+   "KYC portal" → `kyc_portal` — and drops `token_sha256`/`signing_secret`), then set a password for that user
+   and give it to the KYC portal along with its `BillingClient` change (`docs/kyc-portal-billingclient-jwt.md`).
+   Until both sides are updated the KYC portal's calls get 401.
 2. **Settings** — rSwitch admin → System Settings → **KYC API**: reseller, rate group, channels per SIP (default 2),
    max SIP accounts per customer (default 5), signup balance, codecs, then **Enable**. The card says whether the API
    is accepting requests.
-3. **Migrate** — `php artisan migrate` (5 migrations: `kyc_api_accounts`, `kyc_api_idempotency`, `kyc_api_sip_accounts`,
-   `signup_credit` appended to `transactions.type` (metadata-only), and `kyc_api_clients` + `kyc_api_accounts.kyc_api_client_id`).
+3. **Migrate** — `php artisan migrate` (6 migrations: `kyc_api_accounts`, `kyc_api_idempotency`, `kyc_api_sip_accounts`,
+   `signup_credit` appended to `transactions.type` (metadata-only), `kyc_api_clients` + `kyc_api_accounts.kyc_api_client_id`,
+   and username/password on `kyc_api_clients`).
 4. **Scheduler** — `model:prune` for `KycApiIdempotency` runs daily 03:30 (stored first-responses hold encrypted
    passwords; they are deleted after 24 h).
 
@@ -45,8 +53,8 @@ Cloudflare (orange cloud) or another proxy, `request()->ip()` is the proxy's IP 
 Either point `BILLING_API_URL` at a DNS-only hostname, or configure trusted proxies for Cloudflare's ranges.
 Check: a call from KYC must log no `kyc_api.rejected {"reason":"ip_not_allowed"}` in `storage/logs/laravel.log`.
 
-Also: serve `/api/kyc/*` over HTTPS only; the cache store must be shared across workers (redis or database,
-not `array`/`file`) or replay protection is per-process.
+Also: serve `/api/kyc/*` over HTTPS only (the password and the token travel in the request); the cache
+store must be shared across workers (redis or database) so the login throttle is one counter.
 
 ## Responses the KYC admin may see
 
@@ -54,7 +62,8 @@ not `array`/`file`) or replay protection is per-process.
 |---|---|---|
 | 503 | KYC API is not available. | Switched off, reseller / rate group missing, or no active API user |
 | 403 | Forbidden. | Request not from an IP of that API user |
-| 401 | Unauthorized. | Wrong token, bad/old signature, or replayed request (reason in `laravel.log`) |
+| 429 | Too Many Attempts. | Over 60 calls or 10 logins a minute |
+| 401 | Unauthorized. | Login: wrong username/password or user disabled (`kyc_api.login_rejected`). Other calls: token missing, expired or cancelled — the KYC portal logs in again once (`kyc_api.rejected`) |
 | 409 | Already provisioned. Use reset-password … | The registration was created earlier (after the 24 h replay window) |
 | 409 | Idempotency-Key reused with a different request. | Same registration re-sent with other data |
 | 422 | This customer already has N of M SIP accounts. | The per-customer SIP cap |
@@ -63,7 +72,7 @@ not `array`/`file`) or replay protection is per-process.
 ## Switching it off
 
 System Settings → KYC API → untick **Enable**. Every call then answers 503 at once. To shut out one caller
-only, **Disable** its API user (its calls get 401/403 at once; others keep working). An API user that has
+only, **Disable** its API user (its tokens stop at once; its calls get 401/403; others keep working). An API user that has
 created accounts cannot be deleted, only disabled, so the record of who created what stays.
 
 ## Scope rule
