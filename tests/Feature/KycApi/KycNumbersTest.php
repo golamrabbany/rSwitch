@@ -95,4 +95,19 @@ class KycNumbersTest extends TestCase
         $this->assertTrue($a->inRanges('anything', null));
         $this->assertTrue($a->inRanges('anything', []));
     }
+
+    /** Inbound calls match SIP usernames before DIDs: a SIP named like a DID would take that DID's calls. */
+    public function test_number_used_as_a_did_is_taken_in_any_bd_format(): void
+    {
+        $this->configureKycApi();
+        \App\Models\Did::factory()->create(['number' => '09603000001']);
+        \App\Models\Did::factory()->create(['number' => '8809603000002']);
+        \App\Models\Did::factory()->create(['number' => '+8809603000003']);
+
+        foreach (['09603000001', '09603000002', '09603000003'] as $n) {
+            $this->kycCall('GET', "/api/kyc/numbers/{$n}", timestamp: time() + (int) substr($n, -1))
+                ->assertOk()->assertJson(['free' => false]);
+        }
+        $this->assertSame('09603000004', app(NumberAllocator::class)->nextFree('09603000001'));
+    }
 }

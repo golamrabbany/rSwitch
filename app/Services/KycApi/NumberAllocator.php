@@ -2,6 +2,7 @@
 
 namespace App\Services\KycApi;
 
+use App\Models\Did;
 use App\Models\SipAccount;
 
 /**
@@ -16,7 +17,37 @@ class NumberAllocator
 
     public function isFree(string $number): bool
     {
-        return ! SipAccount::where('username', $number)->exists();
+        return $this->taken([$number]) === [];
+    }
+
+    /**
+     * Which of $numbers are taken: held by a SIP account, or used as a DID. Inbound calls are
+     * matched against SIP usernames BEFORE DIDs, so a SIP account named like someone's DID would
+     * take that DID's calls. DIDs are stored as received, so 0XXXX, 880XXXX and +880XXXX all count.
+     *
+     * @return array<string, true>
+     */
+    public function taken(array $numbers): array
+    {
+        $taken = array_fill_keys(SipAccount::whereIn('username', $numbers)->pluck('username')->all(), true);
+
+        $variants = [];
+        foreach ($numbers as $n) {
+            foreach (self::didForms($n) as $form) {
+                $variants[$form] = $n;
+            }
+        }
+        foreach (Did::whereIn('number', array_keys($variants))->pluck('number') as $didNumber) {
+            $taken[$variants[$didNumber]] = true;
+        }
+
+        return $taken;
+    }
+
+    /** The forms a Bangladesh number may have in the dids table. */
+    private static function didForms(string $n): array
+    {
+        return str_starts_with($n, '0') ? [$n, '88' . $n, '+88' . $n] : [$n, '+' . $n];
     }
 
     /** Same rule as the reseller SIP form: start <= number <= end by string comparison. No ranges = no limit. */
@@ -66,7 +97,7 @@ class NumberAllocator
                 return null;
             }
 
-            $taken = array_flip(SipAccount::whereIn('username', $batch)->pluck('username')->all());
+            $taken = $this->taken($batch);
             foreach ($batch as $n) {
                 if (! isset($taken[$n]) && ! isset($exclude[$n])) {
                     return $n;
