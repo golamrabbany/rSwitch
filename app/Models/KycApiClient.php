@@ -29,6 +29,25 @@ class KycApiClient extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        // Store IPs in canonical form (IPv6 compressed, lower case) so they compare equal to request()->ip().
+        static::saving(function (self $client) {
+            $client->allowed_ips = array_values(array_unique(array_map(
+                fn ($ip) => self::normalizeIp((string) $ip) ?? (string) $ip,
+                (array) $client->allowed_ips
+            )));
+        });
+    }
+
+    /** Canonical text form of an IP ("2001:DB8:0::1" -> "2001:db8::1"), or null if it is not an IP. */
+    public static function normalizeIp(string $ip): ?string
+    {
+        $bin = filter_var($ip, FILTER_VALIDATE_IP) !== false ? @inet_pton($ip) : false;
+
+        return $bin === false ? null : inet_ntop($bin);
+    }
+
     /** The active API user holding this bearer token, if any. One indexed lookup by hash. */
     public static function findActiveByToken(string $token): ?self
     {
@@ -41,7 +60,9 @@ class KycApiClient extends Model
 
     public function allowsIp(string $ip): bool
     {
-        return $ip !== '' && in_array($ip, (array) $this->allowed_ips, true);
+        $ip = self::normalizeIp($ip);
+
+        return $ip !== null && in_array($ip, (array) $this->allowed_ips, true);
     }
 
     /** Is this IP on any active API user's list? Cheap first rejection before the token is looked at. */

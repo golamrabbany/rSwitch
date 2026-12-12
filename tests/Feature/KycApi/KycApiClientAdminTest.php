@@ -184,4 +184,15 @@ class KycApiClientAdminTest extends TestCase
             $this->assertStringNotContainsString((string) $needle, $dump);
         }
     }
+
+    public function test_ipv6_saved_in_canonical_form_passes_gate(): void
+    {
+        $this->actingAs($this->admin)
+            ->put(route('admin.kyc-api-clients.update', $this->kycClient), ['name' => 'KYC portal', 'allowed_ips' => "2001:DB8:0:0::1\n2001:db8::1"])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(['2001:db8::1'], $this->kycClient->fresh()->allowed_ips);
+
+        $this->kycIp = '2001:db8::1';
+        $this->probe(1)->assertOk();
+    }
 }

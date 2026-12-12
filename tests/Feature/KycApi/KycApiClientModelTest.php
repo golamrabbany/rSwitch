@@ -125,4 +125,14 @@ class KycApiClientModelTest extends TestCase
             $block
         );
     }
+
+    public function test_ipv6_matches_in_any_written_form(): void
+    {
+        [$client] = $this->issuer()->create('A', ['2001:DB8:0:0::1'], null);
+
+        $this->assertSame(['2001:db8::1'], $client->fresh()->allowed_ips);
+        $this->assertTrue($client->fresh()->allowsIp('2001:db8::1'));
+        $this->assertTrue($client->fresh()->allowsIp('2001:0db8:0000:0000:0000:0000:0000:0001'));
+        $this->assertTrue(KycApiClient::anyActiveAllows('2001:db8::1'));
+    }
 }

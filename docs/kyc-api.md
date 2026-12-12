@@ -20,9 +20,16 @@ creates the client and its SIP accounts. Design: `docs/superpowers/specs/2026-12
    portal `.env`: `BILLING_API_URL`, `BILLING_API_TOKEN`, `BILLING_API_SIGNING_SECRET`; run `php artisan config:cache`
    there. rSwitch keeps only the token's SHA-256 and the secret encrypted. Each API user has its own token, secret
    and IPs; the page also disables users and issues a new token or secret (the old one stops at once).
-   *Upgrading a server that used `.env` credentials (`KYC_API_*`)*: run
-   `php artisan kyc-api:import-env-client "KYC portal"` once after `migrate`; the KYC server's values keep working
-   and the `KYC_API_*` lines can then be removed.
+   *Upgrading a server that used `.env` credentials (`KYC_API_*`)* — in this order, keeping the `KYC_API_*` lines
+   in `.env` until step 5:
+   1. copy the code, then **immediately** `php artisan migrate --force` (until the table exists, System Settings
+      returns 500);
+   2. `php artisan config:cache` (the import reads `kyc_api.legacy.*`, which the old cached config lacks);
+   3. `php artisan kyc-api:import-env-client "KYC portal"` — the KYC server's values keep working. Between
+      `migrate` and this step the API answers 503 (no API user yet);
+   4. check Admin → KYC API users shows it with the right IP;
+   5. only then remove the `KYC_API_*` lines and `php artisan config:cache` again. Removing them before the
+      import loses the credentials, and the KYC server then needs new values.
 2. **Settings** — rSwitch admin → System Settings → **KYC API**: reseller, rate group, channels per SIP (default 2),
    max SIP accounts per customer (default 5), signup balance, codecs, then **Enable**. The card says whether the API
    is accepting requests.
