@@ -195,4 +195,16 @@ class KycApiClientAdminTest extends TestCase
         $this->kycIp = '2001:db8::1';
         $this->probe(1)->assertOk();
     }
+
+    public function test_sidebar_lists_kyc_api_users_under_admin_management(): void
+    {
+        $html = $this->actingAs($this->admin)->get(route('admin.kyc-api-clients.index'))->assertOk()->getContent();
+
+        $group = substr($html, strpos($html, 'Admin Management'), 3000);
+        $this->assertStringContainsString('>KYC API Users</a>', $group);
+        $this->assertMatchesRegularExpression(
+            '#href="' . preg_quote(route('admin.kyc-api-clients.index'), '#') . '" class="nav-child active">KYC API Users#',
+            $group
+        );
+    }
 }

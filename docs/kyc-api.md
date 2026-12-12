@@ -15,8 +15,8 @@ creates the client and its SIP accounts. Design: `docs/superpowers/specs/2026-12
 
 ## Switching it on
 
-1. **API user** — rSwitch admin (super admin) → System Settings → KYC API → **Manage API users** →
-   **New API user**: a name and the KYC server's **public** IP(s). rSwitch then shows, once, the lines for the KYC
+1. **API user** — rSwitch super admin → sidebar **Admin Management → KYC API Users** (also linked from
+   System Settings → KYC API) → **New API user**: a name and the KYC server's **public** IP(s). rSwitch then shows, once, the lines for the KYC
    portal `.env`: `BILLING_API_URL`, `BILLING_API_TOKEN`, `BILLING_API_SIGNING_SECRET`; run `php artisan config:cache`
    there. rSwitch keeps only the token's SHA-256 and the secret encrypted. Each API user has its own token, secret
    and IPs; the page also disables users and issues a new token or secret (the old one stops at once).

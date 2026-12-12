@@ -132,7 +132,7 @@ BILLING_API_TIMEOUT=10</code></pre></div>
  <h2>Each calling server is an API user, managed by rSwitch super admins</h2>
  <div class="two">
   <div>
-   <p>An API user is one caller of this API: a name, its own token, its own signing secret and the exact IPs it calls from. rSwitch admins manage them on <b>System Settings → KYC API → Manage API users</b>. Nothing in rSwitch's <code>.env</code> is involved, and the request format above does not change.</p>
+   <p>An API user is one caller of this API: a name, its own token, its own signing secret and the exact IPs it calls from. rSwitch super admins manage them in the sidebar under <b>Admin Management → KYC API Users</b>. Nothing in rSwitch's <code>.env</code> is involved, and the request format above does not change.</p>
    <ul class="check">
     <li>Your token tells rSwitch which API user you are; the request must then come from one of <em>that</em> user's IPs and be signed with <em>that</em> user's secret.</li>
     <li>Several portals can each have their own API user; one being disabled or rotated never affects another.</li>

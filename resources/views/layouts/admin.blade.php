@@ -46,10 +46,11 @@
                 <!-- Admin Management Menu (Super Admin Only) -->
                 @if($isSuperAdmin)
                     @php
-                        $adminMgmtActive = request()->routeIs('admin.super-admins.*', 'admin.admins.*', 'admin.recharge-admins.*');
+                        $adminMgmtActive = request()->routeIs('admin.super-admins.*', 'admin.admins.*', 'admin.recharge-admins.*', 'admin.kyc-api-clients.*');
                         $isSuperAdminSection = request()->routeIs('admin.super-admins.*');
                         $isAdminSection = request()->routeIs('admin.admins.*');
                         $isRechargeAdminSection = request()->routeIs('admin.recharge-admins.*');
+                        $isKycApiUserSection = request()->routeIs('admin.kyc-api-clients.*');
                     @endphp
                     <div x-data="{ open: {{ $adminMgmtActive ? 'true' : 'false' }} }" class="mb-1">
                         <button @click="open = !open" class="nav-parent {{ $adminMgmtActive ? 'has-active' : 'text-gray-600' }}">
@@ -67,6 +68,7 @@
                             <a href="{{ route('admin.super-admins.index') }}" class="nav-child {{ $isSuperAdminSection ? 'active' : 'text-gray-500' }}">Super Admins</a>
                             <a href="{{ route('admin.admins.index') }}" class="nav-child {{ $isAdminSection ? 'active' : 'text-gray-500' }}">Regular Admins</a>
                             <a href="{{ route('admin.recharge-admins.index') }}" class="nav-child {{ $isRechargeAdminSection ? 'active' : 'text-gray-500' }}">Recharge Admins</a>
+                            <a href="{{ route('admin.kyc-api-clients.index') }}" class="nav-child {{ $isKycApiUserSection ? 'active' : 'text-gray-500' }}">KYC API Users</a>
                         </div>
                     </div>
 
