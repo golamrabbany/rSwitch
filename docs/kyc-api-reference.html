@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rSwitch KYC API</title>
+<meta name="claude:search" content="Developer reference for the rSwitch KYC provisioning API, which a KYC portal calls to create billing clients and SIP accounts when a customer is approved. Covers request signing with HMAC, endpoints with request and response examples, retries with an idempotency key, error codes and the business rules. A green-and-white API documentation page with copyable code samples.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1513);--ink:light-dark(#14201d,#e8efec);--mute:light-dark(#4d5b57,#a9b8b3);--line:light-dark(#d9e2df,#26332f);--hero:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--code:light-dark(#f3f7f5,#17201d);--acc:light-dark(#00463c,#9fdc8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:700;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(34px,5vw,52px);color:#fff}
+h2{font-size:clamp(24px,3vw,32px);margin-top:.2em}
+h3{font-size:19px;margin-top:1.6em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--acc)}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:14px}
+code{background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0;overflow-x:auto;line-height:1.5}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:var(--hero);color:var(--lime)}
+header p{color:var(--lime);font-size:17px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,56px);align-items:center}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.base{display:inline-block;background:rgba(255,255,255,.1);color:#fff;border-radius:6px;padding:6px 10px;font-family:"JetBrains Mono",monospace;font-size:15px;margin:.4em 0 1em;overflow-wrap:anywhere}
+.flow svg{width:100%;height:auto;display:block}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);white-space:nowrap}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{flex:none;text-decoration:none;color:var(--ink);padding:10px 12px;border-radius:6px;font-weight:600;font-size:15px}
+nav a:hover,nav a:focus-visible{background:var(--code);outline:none}
+section+section{border-top:1px solid var(--line)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:1em 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{border-left:3px solid var(--acc);padding:4px 0 4px 14px}
+.steps b{display:block}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.ep{border:1px solid var(--line);border-radius:10px;padding:18px;margin-top:22px}
+.ep h3{margin-top:0;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}
+.m{font-family:"JetBrains Mono",monospace;font-size:14px;padding:2px 8px;border-radius:4px;background:var(--hero);color:var(--lime)}
+.m.g{background:var(--lime);color:#00463c}
+.cb{position:relative}
+.cb button{position:absolute;top:8px;right:8px;font:600 13px Inter,sans-serif;min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.cb button:focus-visible{outline:2px solid var(--acc)}
+.lbl{font-size:13px;color:var(--mute);margin:14px 0 6px;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+.scroll{overflow-x:auto}
+.warn{border-left:3px solid var(--coral);padding:2px 0 2px 14px;margin:1em 0}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin-top:1em}
+.rules div{border-top:3px solid var(--acc);padding-top:10px}
+.rules big{display:block;font:700 34px/1 "Inter Tight",Inter,sans-serif;color:var(--acc);margin-bottom:6px}
+.check li{margin-bottom:.5em}
+.small{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap hero">
+  <div>
+   <h1>rSwitch KYC API</h1>
+   <p>When a KYC admin approves a customer, the KYC portal makes one signed call to rSwitch. rSwitch creates the billing client and one SIP account per number, and returns the passwords once, for the credentials email.</p>
+   <div class="base">https://rswitch.pacevoice.net/api</div>
+   <p>Every request must come from the KYC server's registered IP and carry the token and an HMAC signature. The KYC portal's <code>App\Services\Billing\BillingClient</code> already does all of this.</p>
+  </div>
+  <div class="flow" aria-label="Approval flow: KYC admin approves, KYC server sends a signed POST, rSwitch checks and creates the client and SIP accounts, passwords come back once and are emailed to the customer">
+   <svg viewBox="0 0 560 330" role="img">
+    <defs><marker id="ar" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e6f5c8"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="14" fill="#e6f5c8">
+     <rect x="10" y="20" width="200" height="120" rx="14" fill="#0a5a4e" stroke="#e6f5c8" stroke-opacity=".35"/>
+     <rect x="10" y="20" width="200" height="34" rx="14" fill="#0d6b5d"/>
+     <text x="110" y="42" text-anchor="middle" font-weight="700" fill="#fff">KYC portal</text>
+     <text x="28" y="78">Admin approves</text>
+     <text x="28" y="100">registration kyc-123</text>
+     <rect x="28" y="110" width="88" height="20" rx="10" fill="#e6f5c8"/><text x="72" y="124" text-anchor="middle" font-size="12" fill="#00463c" font-weight="600">Approve</text>
+     <rect x="350" y="20" width="200" height="190" rx="14" fill="#0a5a4e" stroke="#e6f5c8" stroke-opacity=".35"/>
+     <rect x="350" y="20" width="200" height="34" rx="14" fill="#0d6b5d"/>
+     <text x="450" y="42" text-anchor="middle" font-weight="700" fill="#fff">rSwitch</text>
+     <text x="368" y="80">✓ IP · token · time</text>
+     <text x="368" y="102">✓ signature · not replayed</text>
+     <line x1="368" y1="116" x2="532" y2="116" stroke="#e6f5c8" stroke-opacity=".3"/>
+     <text x="368" y="140">Client (prepaid)</text>
+     <text x="368" y="162">SIP 09603000001 · 2 ch</text>
+     <text x="368" y="184">SIP 09603000002 · 2 ch</text>
+     <path d="M210,70 C270,70 290,70 348,70" stroke="#e6f5c8" stroke-width="2.5" fill="none" marker-end="url(#ar)"/>
+     <text x="279" y="60" text-anchor="middle" font-size="13">POST /kyc/accounts</text>
+     <text x="279" y="92" text-anchor="middle" font-size="12" fill-opacity=".8">signed, Idempotency-Key</text>
+     <path d="M348,190 C280,190 260,190 212,128" stroke="#ff6f59" stroke-width="2.5" fill="none" marker-end="url(#ar)"/>
+     <text x="270" y="214" text-anchor="middle" font-size="13" fill="#ffb3a6">201 · passwords, once</text>
+     <rect x="10" y="240" width="200" height="70" rx="14" fill="none" stroke="#e6f5c8" stroke-dasharray="5 5" stroke-opacity=".6"/>
+     <text x="110" y="270" text-anchor="middle" fill="#fff" font-weight="600">Credentials email</text>
+     <text x="110" y="292" text-anchor="middle" font-size="13">to the customer</text>
+     <path d="M110,142 L110,236" stroke="#e6f5c8" stroke-width="2" fill="none" marker-end="url(#ar)"/>
+    </g>
+   </svg>
+  </div>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#setup">Set up</a><a href="#auth">Signing</a><a href="#endpoints">Endpoints</a><a href="#retries">Retries</a><a href="#errors">Errors</a><a href="#rules">Rules</a>
+</nav>
+
+<main>
+<section class="band" id="setup"><div class="wrap">
+ <h2>Set up: an rSwitch admin creates your API user, you paste three values</h2>
+ <p>An rSwitch super admin creates an API user for your server, with its public IP, and hands you its token and signing secret separately; they are never in this page. rSwitch shows them once and keeps only a SHA-256 of the token and the secret encrypted, so a lost value is replaced, not recovered.</p>
+ <div class="cb"><button type="button" data-copy>Copy</button><pre><code>BILLING_API_URL=https://rswitch.pacevoice.net/api
+BILLING_API_TOKEN=          # 48 characters, from the rSwitch admin
+BILLING_API_SIGNING_SECRET= # 64 hex characters, from the rSwitch admin
+BILLING_API_TIMEOUT=10</code></pre></div>
+ <ul class="steps">
+  <li><b>1. KYC server</b>Put the values in <code>.env</code>, then <code>php artisan config:cache</code>.</li>
+  <li><b>2. Your IP is on your API user</b>Only the IPs on your API user are accepted. Moving servers? Ask the rSwitch admin to add the new IP first. Any other source gets 403.</li>
+  <li><b>3. rSwitch admin</b>System Settings → KYC API: reseller, rate group, channels, cap, signup balance, then Enable. A new token or secret issued there stops the old one at once.</li>
+  <li><b>4. Clock</b>Keep the KYC server on NTP. A request more than 5 minutes off rSwitch's clock is refused.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="auth"><div class="wrap">
+ <h2>Every request is signed, and each signature works once</h2>
+ <div class="two">
+  <div>
+   <p>Send three headers on every call:</p>
+   <table><tbody>
+    <tr><td><code>Authorization</code></td><td><code>Bearer &lt;token&gt;</code></td></tr>
+    <tr><td><code>X-KYC-Timestamp</code></td><td>Unix seconds, now</td></tr>
+    <tr><td><code>X-KYC-Signature</code></td><td>lower-case hex HMAC-SHA256</td></tr>
+   </tbody></table>
+   <p class="lbl">The signed string is four lines joined by <code>\n</code>:</p>
+   <pre><code>METHOD          upper case: GET or POST
+PATH[?QUERY]    exactly as sent, with /api
+TIMESTAMP       same value as the header
+BODY            raw bytes sent; empty for GET</code></pre>
+   <div class="warn"><p>Sign the bytes you actually send. Re-encoding the JSON after signing (spacing, key order, escaped Unicode) breaks the signature. A byte-identical re-send within the replay window is refused, so every retry needs a fresh timestamp.</p></div>
+  </div>
+  <div>
+   <p class="lbl">PHP (same rule as <code>BillingClient::signature()</code>)</p>
+   <div class="cb"><button type="button" data-copy>Copy</button><pre><code>$ts   = (string) time();
+$path = '/api/kyc/numbers/09603000001';
+$body = '';   // raw JSON for POST
+$sig  = hash_hmac('sha256',
+    "GET\n{$path}\n{$ts}\n{$body}", $secret);</code></pre></div>
+   <p class="lbl">Shell, for a quick test from the KYC server</p>
+   <div class="cb"><button type="button" data-copy>Copy</button><pre><code>TS=$(date +%s); P='/api/kyc/numbers/09603000001'; BODY=''
+SIG=$(printf 'GET\n%s\n%s\n%s' "$P" "$TS" "$BODY" \
+  | openssl dgst -sha256 -hmac "$BILLING_API_SIGNING_SECRET" -hex | sed 's/^.* //')
+curl -s "https://rswitch.pacevoice.net$P" \
+  -H "Authorization: Bearer $BILLING_API_TOKEN" \
+  -H "X-KYC-Timestamp: $TS" -H "X-KYC-Signature: $SIG" \
+  -H 'Accept: application/json'</code></pre></div>
+   <p class="small">Check your code against this vector: method <code>POST</code>, path <code>/api/kyc/accounts</code>, timestamp <code>1700000000</code>, body <code>{"a":1}</code>, secret <code>test-secret</code> → <code>c7473ab211922c65aec16d3659ccf400487045c84c3fbd680aea9b6297a7129a</code></p>
+  </div>
+ </div>
+</div></section>
+
+<section class="band" id="endpoints"><div class="wrap">
+ <h2>Five endpoints, all under /api/kyc</h2>
+ <p class="small">Numbers, NIDs and names below are examples.</p>
+
+ <div class="ep" id="create">
+  <h3><span class="m">POST</span><code>/kyc/accounts</code></h3>
+  <p>Called once per approved registration. A new NID gets a new client; an NID this API has seen before gets the new SIP accounts added to its existing client, and <code>account.password</code> is <code>null</code>. Requires the <code>Idempotency-Key</code> header (see <a href="#retries">Retries</a>).</p>
+  <div class="two">
+   <div><p class="lbl">Request body</p><div class="cb"><button type="button" data-copy>Copy</button><pre><code>{
+  "reference": "kyc-123",
+  "nid": "1990123456789",
+  "full_name": "Rahim Uddin",
+  "phone": "01711000000",
+  "email": "rahim@example.com",
+  "present_address": "House 1, Dhaka",
+  "permanent_address": "Village 2, Comilla",
+  "registration_type": "individual",
+  "company_name": null,
+  "account_limit": 2,
+  "numbers": ["09603000001", "09603000002"],
+  "source": "Self sign-up"
+}</code></pre></div></div>
+   <div><p class="lbl">201 Created</p><div class="cb"><button type="button" data-copy>Copy</button><pre><code>{
+  "account": {
+    "code": "15231",
+    "login": "09603000001",
+    "password": "a8Kq2Lm9Xp3Z"
+  },
+  "sip_accounts": [
+    { "number": "09603000001", "secret": "Tq7Vb2Nc9Rw4Ks1M" },
+    { "number": "09603000003", "secret": "Hy5Pd8Zm3Lx6Qe2W" }
+  ]
+}</code></pre></div>
+   <p class="small"><code>sip_accounts[i]</code> answers <code>numbers[i]</code>. Here 09603000002 was taken, so the customer got 09603000003; update your record to the returned number.</p></div>
+  </div>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>Field</th><th>Rule</th></tr></thead>
+   <tbody>
+    <tr><td><code>reference</code></td><td>required, <code>kyc-</code> + digits; one approval per reference</td></tr>
+    <tr><td><code>nid</code></td><td>required, a JSON string of 10–17 digits</td></tr>
+    <tr><td><code>numbers</code></td><td>required, 1–20 distinct JSON strings of 6–20 digits. A number sent as a JSON integer is refused (it would lose its leading zero)</td></tr>
+    <tr><td><code>full_name</code>, <code>phone</code></td><td>required, up to 150 and 20 characters</td></tr>
+    <tr><td><code>email</code></td><td>optional; becomes the login email unless another rSwitch user already has it</td></tr>
+    <tr><td><code>account_limit</code></td><td>accepted and ignored: rSwitch's own per-customer cap applies</td></tr>
+    <tr><td>others</td><td>optional strings: addresses up to 255, <code>registration_type</code> 30, <code>company_name</code> and <code>source</code> 150</td></tr>
+   </tbody>
+  </table></div>
+ </div>
+
+ <div class="ep">
+  <h3><span class="m">POST</span><code>/kyc/sip-accounts/{number}/reset-password</code></h3>
+  <p>New password for one SIP account this API created. Phones still registered with the old password are dropped at once. Not retried automatically: the new password is only in this response. Any other number answers 404.</p>
+  <div class="cb"><button type="button" data-copy>Copy</button><pre><code>200  { "number": "09603000001", "secret": "Mz4Rt8Wq1Yp6Lc3N" }</code></pre></div>
+ </div>
+
+ <div class="two">
+  <div class="ep">
+   <h3><span class="m g">GET</span><code>/kyc/numbers/{number}</code></h3>
+   <p>Taken means held by any SIP account or used as a DID, in any of the forms <code>0…</code>, <code>880…</code>, <code>+880…</code>.</p>
+   <pre><code>200  { "number": "09603000001", "free": false }</code></pre>
+  </div>
+  <div class="ep">
+   <h3><span class="m g">GET</span><code>/kyc/numbers/next?from=</code></h3>
+   <p>First free number at or after <code>from</code>, same length, inside the reseller's SIP ranges if it has any.</p>
+   <pre><code>200  { "number": "09603000003" }
+404  { "message": "No free number found after 09603000001." }</code></pre>
+  </div>
+ </div>
+
+ <div class="ep">
+  <h3><span class="m g">GET</span><code>/kyc/accounts</code></h3>
+  <p>Every SIP account this API created, newest first. Never contains a password.</p>
+  <div class="cb"><button type="button" data-copy>Copy</button><pre><code>200  { "data": [ {
+  "number": "09603000001", "customer": "Rahim Uddin", "login": "09603000001",
+  "account_code": "15231", "last_ip": "103.14.144.10", "source": "Self sign-up",
+  "created_at": "2026-12-12T17:20:41+06:00"
+} ] }</code></pre></div>
+ </div>
+</div></section>
+
+<section class="band" id="retries"><div class="wrap">
+ <h2>Approving again is safe: the first answer is replayed for 24 hours</h2>
+ <div class="two">
+  <div>
+   <p>Send <code>Idempotency-Key: kyc-registration-{id}</code> on <code>POST /kyc/accounts</code>. rSwitch stores its first answer, encrypted, in the same commit as the accounts. If the connection drops after rSwitch created the client, approve again: the same key and body return the same 201, passwords included, and nothing is created twice.</p>
+  </div>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>Same key, and…</th><th>Answer</th></tr></thead>
+   <tbody>
+    <tr><td>same body, within 24 h</td><td>the stored 201, unchanged</td></tr>
+    <tr><td>different body</td><td>409, nothing applied</td></tr>
+    <tr><td>first call still running</td><td>409, try again shortly</td></tr>
+    <tr><td>after 24 h</td><td>409 Already provisioned; use reset-password</td></tr>
+    <tr><td>first call failed (4xx/5xx)</td><td>key released; a retry runs fresh</td></tr>
+   </tbody>
+  </table></div>
+ </div>
+</div></section>
+
+<section class="band" id="errors"><div class="wrap">
+ <h2>Errors come back as JSON with a message safe to show an admin</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Status</th><th>Message</th><th>What to do</th></tr></thead>
+  <tbody>
+   <tr><td>400</td><td>Idempotency-Key header is required.</td><td>Send the header on POST /kyc/accounts</td></tr>
+   <tr><td>401</td><td>Unauthorized.</td><td>Wrong or disabled token, bad signature, clock more than 5 min off, or a re-sent request. rSwitch logs which</td></tr>
+   <tr><td>403</td><td>Forbidden.</td><td>The request did not come from an IP on your API user</td></tr>
+   <tr><td>404</td><td>SIP account not found.</td><td>Reset of a number this API did not create</td></tr>
+   <tr><td>409</td><td>Already provisioned. Use reset-password…</td><td>This reference was created earlier</td></tr>
+   <tr><td>409</td><td>This customer is being processed, try again shortly.</td><td>Another approval for the same NID is running</td></tr>
+   <tr><td>409</td><td>This customer's billing account is not active.</td><td>The client was suspended in rSwitch</td></tr>
+   <tr><td>422</td><td>This customer already has 4 of 5 SIP accounts.</td><td>Per-customer cap reached; nothing was created</td></tr>
+   <tr><td>422</td><td>Number … is outside the allowed range.</td><td>Pick a number inside the reseller's ranges</td></tr>
+   <tr><td>422</td><td>Laravel validation errors</td><td>Fix the field named in <code>errors</code></td></tr>
+   <tr><td>429</td><td>Too Many Attempts.</td><td>More than 60 requests a minute</td></tr>
+   <tr><td>503</td><td>KYC API is not available.</td><td>Switched off in rSwitch, not configured yet, or no active API user</td></tr>
+  </tbody>
+ </table></div>
+</div></section>
+
+<section class="band" id="rules"><div class="wrap">
+ <h2>Business rules are set in rSwitch, not sent by KYC</h2>
+ <div class="rules">
+  <div><big>5</big>SIP accounts at most per customer (NID), counted across all their approvals. Over the cap, the whole request is refused.</div>
+  <div><big>2</big>channels per SIP account. The client's total is 2 × its SIP accounts.</div>
+  <div><big>1×</big>Passwords appear only in the create and reset responses. The list never shows them.</div>
+  <div><big>0</big>accounts that existed before this API are ever changed, listed or reset by it.</div>
+ </div>
+ <ul class="check" style="margin-top:1.6em">
+  <li>New clients are prepaid under the reseller and rate group chosen in System Settings → KYC API, with KYC status approved.</li>
+  <li>A signup balance, if set there, is credited once when a new client is created, recorded as <code>signup_credit</code>.</li>
+  <li>The login is the first number; if that username is taken, <code>kyc</code> + the registration id.</li>
+  <li>Switching the API off in System Settings makes every call answer 503 at once.</li>
+ </ul>
+</div></section>
+</main>
+
+<script>
+{
+ for (const b of document.querySelectorAll('[data-copy]')) {
+  b.addEventListener('click', async () => {
+   const t = b.parentElement.querySelector('pre').innerText;
+   try { await navigator.clipboard.writeText(t); b.textContent = 'Copied'; }
+   catch (e) { b.textContent = 'Select and copy'; }
+   setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+  });
+ }
+}
+</script>
+</body>
+</html>
