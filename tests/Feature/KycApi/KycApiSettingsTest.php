@@ -90,6 +90,61 @@ class KycApiSettingsTest extends TestCase
         $this->assertFalse($this->settings()->isReady());
     }
 
+    public function test_no_reseller_means_direct_clients_under_oldest_active_super_admin(): void
+    {
+        $retired = User::factory()->create(['role' => 'super_admin', 'status' => 'suspended']);
+        $sa = $this->superAdmin();
+        $this->superAdmin(); // a newer one is not chosen
+        $this->makeReady();
+        SystemSetting::set('kyc_api_parent_id', '');
+
+        $this->assertTrue($this->settings()->isDirect());
+        $this->assertTrue($this->settings()->isReady());
+        $this->assertSame($sa->id, $this->settings()->parent()->id);
+        $this->assertNull($this->settings()->sipRanges());
+        $this->assertNotSame($retired->id, $this->settings()->parent()->id);
+    }
+
+    public function test_no_reseller_and_no_active_super_admin_is_not_ready(): void
+    {
+        $this->makeReady();
+        SystemSetting::set('kyc_api_parent_id', '0');
+
+        $this->assertTrue($this->settings()->isDirect());
+        $this->assertNull($this->settings()->parent());
+        $this->assertFalse($this->settings()->isReady());
+    }
+
+    public function test_reseller_set_uses_its_ranges_and_is_not_direct(): void
+    {
+        $parent = $this->makeReady(User::factory()->reseller()->create(['status' => 'active', 'sip_ranges' => [['start' => '09603000001', 'end' => '09603000099']]]));
+
+        $this->assertFalse($this->settings()->isDirect());
+        $this->assertSame($parent->id, $this->settings()->parent()->id);
+        $this->assertEquals([['start' => '09603000001', 'end' => '09603000099']], $this->settings()->sipRanges());
+    }
+
+    public function test_settings_page_offers_no_reseller_option(): void
+    {
+        $this->makeReady();
+        $this->actingAs($this->superAdmin())->get(route('admin.settings.index'))
+            ->assertSee('No reseller — direct clients');
+    }
+
+    public function test_clearing_the_reseller_in_settings_switches_to_direct_clients(): void
+    {
+        $sa = $this->superAdmin();
+        $this->makeReady();
+        $this->assertFalse($this->settings()->isDirect());
+
+        $this->actingAs($sa)->put(route('admin.settings.update'), ['settings' => ['kyc_api_parent_id' => '']])
+            ->assertSessionHasNoErrors();
+
+        $this->assertTrue($this->settings()->isDirect());
+        $this->assertTrue($this->settings()->isReady());
+        $this->assertSame($sa->id, $this->settings()->parent()->id);
+    }
+
     public function test_defaults(): void
     {
         $s = $this->settings();

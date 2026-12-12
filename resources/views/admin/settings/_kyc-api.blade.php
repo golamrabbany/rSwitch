@@ -14,7 +14,7 @@
         @elseif ($activeClients === 0)
             Not available: there is no active API user yet.
         @else
-            Not available: switch it on and choose an active reseller and a rate group.
+            Not available: switch it on and choose a rate group (and, if used, an active reseller).
         @endif
         <a href="{{ route('admin.kyc-api-clients.index') }}" class="ml-1 font-medium text-indigo-600 hover:text-indigo-800">Manage API users ({{ $activeClients }} active)</a>
     </div>
@@ -36,11 +36,12 @@
         <div class="form-group">
             <label class="form-label" for="setting_kyc_api_parent_id">Reseller for KYC clients</label>
             <select id="setting_kyc_api_parent_id" name="settings[kyc_api_parent_id]" class="form-input">
-                <option value="">Choose a reseller</option>
+                <option value="">No reseller — direct clients</option>
                 @foreach ($resellers as $r)
                     <option value="{{ $r->id }}" @selected((string) $val('kyc_api_parent_id') === (string) $r->id)>{{ $r->name }}</option>
                 @endforeach
             </select>
+            <p class="form-hint">With no reseller, KYC clients are direct clients under the super admin, like any client without a reseller.</p>
             @error('settings.kyc_api_parent_id')<p class="form-error">{{ $message }}</p>@enderror
         </div>
 

@@ -131,7 +131,7 @@ class SystemSetting extends Model
 
             // KYC portal provisioning API (/api/kyc/*). Secrets + allowed IPs are .env only.
             ['key' => 'kyc_api_enabled', 'value' => '0', 'type' => 'boolean', 'group' => 'kyc_api', 'sort_order' => 1, 'label' => 'Enable KYC API', 'description' => 'Master switch. Off = every KYC API request is refused (503).'],
-            ['key' => 'kyc_api_parent_id', 'value' => '', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 2, 'label' => 'Reseller for KYC clients', 'description' => 'Clients created by the KYC portal go under this reseller.'],
+            ['key' => 'kyc_api_parent_id', 'value' => '', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 2, 'label' => 'Reseller for KYC clients', 'description' => 'Clients created by the KYC portal go under this reseller. Empty: direct clients (no reseller).'],
             ['key' => 'kyc_api_rate_group_id', 'value' => '', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 3, 'label' => 'Rate group', 'description' => 'Rate group of new KYC clients.'],
             ['key' => 'kyc_api_channels_per_sip', 'value' => '2', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 4, 'label' => 'Channels per SIP account', 'description' => 'Max concurrent calls of each KYC SIP account (1-30).'],
             ['key' => 'kyc_api_max_sip_per_customer', 'value' => '5', 'type' => 'integer', 'group' => 'kyc_api', 'sort_order' => 5, 'label' => 'Max SIP accounts per customer', 'description' => 'Most SIP accounts one KYC customer (NID) may hold in total (1-50).'],

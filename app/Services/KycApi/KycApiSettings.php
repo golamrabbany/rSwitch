@@ -15,7 +15,7 @@ use App\Models\User;
  */
 class KycApiSettings
 {
-    /** All of: master switch, an active reseller parent, an existing rate group and an active API user. */
+    /** All of: master switch, a parent (active reseller, or a super admin for direct clients), an existing rate group and an active API user. */
     public function isReady(): bool
     {
         return (bool) SystemSetting::get('kyc_api_enabled', false)
@@ -24,14 +24,31 @@ class KycApiSettings
             && KycApiClient::where('is_active', true)->exists();
     }
 
-    /** The reseller KYC clients go under, only if it is an active reseller. */
+    /** No reseller chosen: KYC clients are direct clients (parent = super admin), like any client without a reseller. */
+    public function isDirect(): bool
+    {
+        return (int) SystemSetting::get('kyc_api_parent_id', 0) <= 0;
+    }
+
+    /**
+     * The user KYC clients go under: the chosen reseller if it is an active reseller, or with no
+     * reseller chosen the oldest active super admin. A reseller that is set but no longer valid gives
+     * null (API not ready) rather than silently creating direct clients.
+     */
     public function parent(): ?User
     {
-        $id = (int) SystemSetting::get('kyc_api_parent_id', 0);
+        if ($this->isDirect()) {
+            return User::where('role', 'super_admin')->where('status', 'active')->orderBy('id')->first();
+        }
 
-        return $id > 0
-            ? User::whereKey($id)->where('role', 'reseller')->where('status', 'active')->first()
-            : null;
+        return User::whereKey((int) SystemSetting::get('kyc_api_parent_id', 0))
+            ->where('role', 'reseller')->where('status', 'active')->first();
+    }
+
+    /** The reseller's SIP number ranges; direct clients have no range limit. */
+    public function sipRanges(): ?array
+    {
+        return $this->isDirect() ? null : $this->parent()?->sip_ranges;
     }
 
     public function rateGroupId(): ?int

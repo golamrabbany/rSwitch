@@ -123,7 +123,7 @@ BILLING_API_TIMEOUT=10</code></pre></div>
  <ul class="steps">
   <li><b>1. KYC server</b>Put the values in <code>.env</code>, then <code>php artisan config:cache</code>.</li>
   <li><b>2. Your IP is on your API user</b>Login and calls are accepted only from your API user's IPs. Moving servers? Ask the rSwitch admin to add the new IP first. Any other source gets 403.</li>
-  <li><b>3. rSwitch admin</b>System Settings → KYC API: reseller, rate group, channels, cap, signup balance, then Enable.</li>
+  <li><b>3. rSwitch admin</b>System Settings → KYC API: reseller (or none, for direct clients), rate group, channels, cap, signup balance, then Enable.</li>
   <li><b>4. Clock</b>Keep the KYC server on NTP; tokens carry their issue and expiry times.</li>
  </ul>
 </div></section>
@@ -263,7 +263,7 @@ curl -s "$API/kyc/numbers/09603000001" \
   </div>
   <div class="ep">
    <h3><span class="m g">GET</span><code>/kyc/numbers/next?from=</code></h3>
-   <p>First free number at or after <code>from</code>, same length, inside the reseller's SIP ranges if it has any.</p>
+   <p>First free number at or after <code>from</code>, same length, inside the reseller's SIP ranges if it has any; no range limit for direct clients.</p>
    <pre><code>200  { "number": "09603000003" }
 404  { "message": "No free number found after 09603000001." }</code></pre>
   </div>
@@ -329,7 +329,7 @@ curl -s "$API/kyc/numbers/09603000001" \
   <div><big>0</big>accounts that existed before this API are ever changed, listed or reset by it.</div>
  </div>
  <ul class="check" style="margin-top:1.6em">
-  <li>New clients are prepaid under the reseller and rate group chosen in System Settings → KYC API, with KYC status approved.</li>
+  <li>New clients are prepaid, with KYC status approved, under the reseller chosen in System Settings → KYC API, or as direct clients (no reseller) when none is chosen; the rate group is set there too.</li>
   <li>A signup balance, if set there, is credited once when a new client is created, recorded as <code>signup_credit</code>.</li>
   <li>The login is the first number; if that username is taken, <code>kyc</code> + the registration id.</li>
   <li>Switching the API off in System Settings makes every call answer 503 at once.</li>

@@ -59,6 +59,15 @@ class KycNumbersTest extends TestCase
             ->assertNotFound()->assertExactJson(['message' => 'No free number found after 09603000001.']);
     }
 
+    public function test_next_without_reseller_has_no_range_limit(): void
+    {
+        $this->configureKycApi(['parent' => \App\Models\User::factory()->reseller()->create(['sip_ranges' => [['start' => '09603000001', 'end' => '09603000099']]])]);
+        \App\Models\User::factory()->create(['role' => 'super_admin', 'status' => 'active']);
+        \App\Models\SystemSetting::set('kyc_api_parent_id', '');
+
+        $this->kycCall('GET', '/api/kyc/numbers/next?from=09699000001')->assertOk()->assertJson(['number' => '09699000001']);
+    }
+
     public function test_next_requires_from(): void
     {
         $this->configureKycApi();

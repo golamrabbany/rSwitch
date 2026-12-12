@@ -245,6 +245,22 @@ class KycCreateAccountTest extends TestCase
             ->assertExactJson(['message' => 'Number 09604000001 is outside the allowed range.']);
     }
 
+    public function test_no_reseller_creates_direct_client_under_super_admin(): void
+    {
+        $sa = User::factory()->create(['role' => 'super_admin', 'status' => 'active']);
+        \App\Models\SystemSetting::set('kyc_api_parent_id', '');
+        \App\Models\SystemSetting::set('default_currency', 'BDT');
+        $sa->update(['currency' => 'USD']); // the super admin's own currency is not used
+
+        $this->create($this->payload(1, ['09611000001']))->assertCreated();
+
+        $client = User::where('username', '09611000001')->sole();
+        $this->assertSame($sa->id, $client->parent_id);
+        $this->assertSame("/{$sa->id}/{$client->id}/", $client->hierarchy_path);
+        $this->assertSame('client', $client->role);
+        $this->assertSame('BDT', $client->currency);
+    }
+
     public function test_provision_failure_still_201(): void
     {
         $this->mock(SipProvisioningService::class, function (MockInterface $m) {

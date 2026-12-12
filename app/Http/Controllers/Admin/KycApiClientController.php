@@ -57,7 +57,7 @@ class KycApiClientController extends Controller
             ['label' => 'An active API user', 'done' => $active->isNotEmpty(), 'hint' => 'Create one with "New API user".', 'url' => route('admin.kyc-api-clients.create')],
             ['label' => 'Its password is set', 'done' => $withPassword->isNotEmpty(), 'hint' => 'Use the key button on its row.', 'url' => ''],
             ['label' => "The KYC server's IP is allowed", 'done' => $withIp->isNotEmpty(), 'hint' => 'Edit the API user and add the public IP.', 'url' => ''],
-            ['label' => 'Reseller and rate group chosen', 'done' => $settings->parent() !== null && $settings->rateGroupId() !== null, 'hint' => 'System Settings → KYC API.', 'url' => $settingsUrl],
+            ['label' => 'Rate group chosen', 'done' => $settings->parent() !== null && $settings->rateGroupId() !== null, 'hint' => 'System Settings → KYC API.', 'url' => $settingsUrl],
             ['label' => 'API switched on', 'done' => (bool) SystemSetting::get('kyc_api_enabled', false), 'hint' => 'System Settings → KYC API → Enable.', 'url' => $settingsUrl],
         ];
 

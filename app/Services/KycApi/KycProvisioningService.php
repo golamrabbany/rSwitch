@@ -7,6 +7,7 @@ use App\Models\KycApiAccount;
 use App\Models\KycApiClient;
 use App\Models\KycProfile;
 use App\Models\SipAccount;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\BalanceService;
 use App\Services\SipProvisioningService;
@@ -196,7 +197,7 @@ class KycProvisioningService
             throw new KycApiException("This customer already has {$have} of {$max} SIP accounts.", 422);
         }
 
-        $chosen = $this->chooseNumbers($requested, $parent->sip_ranges);
+        $chosen = $this->chooseNumbers($requested, $this->settings->sipRanges());
 
         $password = null;
         $isNew = $user === null;
@@ -293,7 +294,7 @@ class KycProvisioningService
             'billing_type'    => 'prepaid',
             'balance'         => 0,
             'credit_limit'    => 0,
-            'currency'        => $parent->currency ?: 'BDT',
+            'currency'        => ($this->settings->isDirect() ? SystemSetting::get('default_currency') : $parent->currency) ?: 'BDT',
             'rate_group_id'   => $this->settings->rateGroupId(),
             'max_channels'    => $maxChannels,
         ]); // hierarchy_path is set by HasHierarchy on 'created'

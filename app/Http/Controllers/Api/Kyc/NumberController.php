@@ -24,7 +24,7 @@ class NumberController extends Controller
     {
         $from = $request->validate(['from' => ['required', 'string', 'regex:/^[0-9]{6,20}$/']])['from'];
 
-        $number = $this->numbers->nextFree($from, $this->settings->parent()?->sip_ranges);
+        $number = $this->numbers->nextFree($from, $this->settings->sipRanges());
 
         return $number === null
             ? response()->json(['message' => "No free number found after {$from}."], 404)

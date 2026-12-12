@@ -22,7 +22,7 @@ API users are only for this API: they live in `kyc_api_clients`, not `users`, an
 | `POST /accounts` | Create client + SIP accounts (or add SIPs to a known NID). Passwords returned once. Needs `Idempotency-Key`. |
 | `POST /sip-accounts/{number}/reset-password` | New SIP password (returned once); drops live registrations. Only for SIPs the API created. |
 | `GET /numbers/{number}` | `{number, free}` — taken = held by any SIP account or used as a DID. |
-| `GET /numbers/next?from=` | First free number ≥ `from`, same width, inside the reseller's SIP ranges if it has any. |
+| `GET /numbers/next?from=` | First free number ≥ `from`, same width, inside the reseller's SIP ranges if it has any (no limit for direct clients). |
 | `GET /accounts` | SIP accounts the API created. Never contains passwords. |
 
 ## Switching it on
@@ -37,7 +37,8 @@ API users are only for this API: they live in `kyc_api_clients`, not `users`, an
    "KYC portal" → `kyc_portal` — and drops `token_sha256`/`signing_secret`), then set a password for that user
    and give it to the KYC portal along with its `BillingClient` change (`docs/kyc-portal-billingclient-jwt.md`).
    Until both sides are updated the KYC portal's calls get 401.
-2. **Settings** — rSwitch admin → System Settings → **KYC API**: reseller, rate group, channels per SIP (default 2),
+2. **Settings** — rSwitch admin → System Settings → **KYC API**: reseller (or **No reseller — direct clients**: clients go
+   under the oldest active super admin, like any client without a reseller, and use the Default Currency setting), rate group, channels per SIP (default 2),
    max SIP accounts per customer (default 5), signup balance, codecs, then **Enable**. The card says whether the API
    is accepting requests.
 3. **Migrate** — `php artisan migrate` (6 migrations: `kyc_api_accounts`, `kyc_api_idempotency`, `kyc_api_sip_accounts`,
@@ -60,7 +61,7 @@ store must be shared across workers (redis or database) so the login throttle is
 
 | Status | Message | Meaning |
 |---|---|---|
-| 503 | KYC API is not available. | Switched off, reseller / rate group missing, or no active API user |
+| 503 | KYC API is not available. | Switched off, rate group missing, the chosen reseller not active, or no active API user |
 | 403 | Forbidden. | Request not from an IP of that API user |
 | 429 | Too Many Attempts. | Over 60 calls or 10 logins a minute |
 | 401 | Unauthorized. | Login: wrong username/password or user disabled (`kyc_api.login_rejected`). Other calls: token missing, expired or cancelled — the KYC portal logs in again once (`kyc_api.rejected`) |
