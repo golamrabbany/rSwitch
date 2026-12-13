@@ -95,21 +95,22 @@ class RouteSelectionService
      */
     protected function matchesTimeWindow(TrunkRoute $route, Carbon $atTime): bool
     {
-        // No time restriction = always active
-        if (is_null($route->time_start) && is_null($route->time_end)) {
-            return true;
-        }
-
-        // Convert evaluation time to route's timezone
+        // Same rules as the engine (call_control.outbound_handler.route_active_at).
+        // Days apply on their own: the admin form has a separate day restriction,
+        // and "weekdays only" without a time window must not run at weekends.
         $localTime = $atTime->copy()->setTimezone($route->timezone ?: 'UTC');
 
-        // Check day of week
         if ($route->days_of_week) {
             $dayName = strtolower($localTime->format('D')); // mon, tue, wed, ...
             $allowedDays = array_map('trim', explode(',', $route->days_of_week));
             if (!in_array($dayName, $allowedDays)) {
                 return false;
             }
+        }
+
+        // No time window = active all day
+        if (is_null($route->time_start) && is_null($route->time_end)) {
+            return true;
         }
 
         $timeOfDay = $localTime->format('H:i:s');

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<profile>
+  <registrations>
+    <registration>
+        <call-id>1-13@172.18.0.9</call-id>
+        <user>7770001@rswitch.local</user>
+        <contact>&quot;&quot; &lt;sip:7770001@172.18.0.9:5070&gt;</contact>
+        <agent>evil&lt;/agent&gt;&lt;/registration&gt;&lt;registration&gt;&lt;user&gt;9999@rswitch.local&lt;/user&gt;&lt;network-ip&gt;6.6.6.6&lt;/network-ip&gt;&lt;agent&gt;x</agent>
+        <status>Registered(UDP)(unknown) exp(2026-11-08 09:49:48) expsecs(360)</status>
+        <ping-status>Reachable</ping-status>
+        <ping-time>0.00</ping-time>
+        <host>98be9a874382</host>
+        <network-ip>172.18.0.9</network-ip>
+        <network-port>5070</network-port>
+        <sip-auth-user>7770001</sip-auth-user>
+        <sip-auth-realm>172.18.0.2</sip-auth-realm>
+        <mwi-account>7770001@rswitch.local</mwi-account>
+    </registration>
+  </registrations>
+</profile>
+

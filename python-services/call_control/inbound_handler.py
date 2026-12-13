@@ -5,7 +5,7 @@ Handles Trunk-to-SIP incoming call routing.
 Called from extensions.conf [from-trunk] context via FastAGI.
 
 Flow:
-1. Identify incoming trunk from PJSIP endpoint
+1. Identify incoming trunk (TRUNK_ENDPOINT, set from the source IP by the flow runner)
 2. Look up DID by called number
 3. Route based on DID destination type (sip_account, ring_group, external)
 4. Handle call forwarding (CFU/CFNR/CFB)
@@ -21,7 +21,8 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
+from call_control.dialstring import UnsafeDialTarget, ring_all, sip_user, trunk
 from call_control.transit_handler import TransitCallHandler
 
 logger = logging.getLogger(__name__)
@@ -47,14 +48,14 @@ def _reverse_bd_mnp(number: str) -> str:
 class InboundCallHandler:
     """Handles inbound call routing decisions via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
             logger.error(f"Inbound handler error: {e}", exc_info=True)
             await agi.set_variable("ROUTE_ACTION", "REJECT")
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         extension = agi.get_extension()  # Called DID number
         raw_caller = agi.get_caller_id()  # Original from trunk (may be MNP)
         clean_caller = _reverse_bd_mnp(raw_caller)  # Reversed for display
@@ -120,7 +121,7 @@ class InboundCallHandler:
                 return  # Forwarding handled everything
 
             # Normal dial (no forwarding or CFNR/CFB — dial first, forward on fail)
-            dial_string = f"PJSIP/{sip_target.username}"
+            dial_string = sip_user(sip_target.username)
             dial_timeout = str(sip_target.call_forward_timeout or 60) if sip_target.call_forward_enabled else "60"
 
             await agi.verbose(f"rSwitch: Inbound -> SIP {sip_target.username} (direct match)")
@@ -246,7 +247,7 @@ class InboundCallHandler:
                 if forward_result:
                     return
 
-            dial_string = f"PJSIP/{did.sip_username}"
+            dial_string = sip_user(did.sip_username)
             dial_timeout = str(sip_fwd.call_forward_timeout or 60) if sip_fwd and sip_fwd.call_forward_enabled else "60"
             await agi.verbose(f"rSwitch: DID {extension} -> SIP {did.sip_username}")
 
@@ -266,7 +267,7 @@ class InboundCallHandler:
             ).fetchall()
 
             if members:
-                dial_string = "&".join(f"PJSIP/{m.username}" for m in members)
+                dial_string = ring_all([m.username for m in members])
                 await agi.verbose(f"rSwitch: DID {extension} -> Ring Group ({len(members)} members)")
             else:
                 await agi.verbose("rSwitch: Ring group has no active members")
@@ -274,7 +275,7 @@ class InboundCallHandler:
                 return
 
         elif did.destination_type == "external" and did.destination_number:
-            dial_string = f"PJSIP/{did.destination_number}@trunk-outgoing-1"
+            dial_string = trunk(did.destination_number, "trunk-outgoing-1")
             await agi.verbose(f"rSwitch: DID {extension} -> External {did.destination_number}")
 
         else:
@@ -385,6 +386,18 @@ class InboundCallHandler:
         return True
 
     async def _build_forward_dial(self, session, destination, sip, force_trunk=False):
+        """Dial string for a forward destination, or None if there is none.
+
+        A destination that cannot be dialled safely (call_forward_destination is
+        free text) only disables the forward -- it must not reject the call itself.
+        """
+        try:
+            return await self._forward_dial_target(session, destination, sip, force_trunk)
+        except UnsafeDialTarget as e:
+            logger.warning(f"Forward to {destination!r} disabled: {e}")
+            return None
+
+    async def _forward_dial_target(self, session, destination, sip, force_trunk=False):
         """Build dial string for forward destination — SIP or trunk.
         force_trunk=True skips SIP check (used for 'route' dest type)."""
         if not destination:
@@ -402,7 +415,7 @@ class InboundCallHandler:
             ).first()
 
             if sip_dest:
-                return f"PJSIP/{sip_dest.username}"
+                return sip_user(sip_dest.username)
 
         # External number — find a route via trunk
         route = session.execute(
@@ -437,4 +450,4 @@ class InboundCallHandler:
             dial_number = apply_bd_mnp(dial_number)
 
         trunk_endpoint = f"trunk-{route.trunk_direction}-{route.tid}"
-        return f"PJSIP/{dial_number}@{trunk_endpoint}"
+        return trunk(dial_number, trunk_endpoint)

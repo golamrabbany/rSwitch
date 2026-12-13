@@ -18,7 +18,8 @@ import uuid as uuid_lib
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
+from call_control.dialstring import trunk
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ class TransitCallHandler:
 
     async def handle(
         self,
-        agi: AgiConnection,
+        agi: CallConnection,
         session: Session,
         incoming_trunk_id: int,
         caller_id: str,
@@ -46,7 +47,7 @@ class TransitCallHandler:
 
     async def _process(
         self,
-        agi: AgiConnection,
+        agi: CallConnection,
         session: Session,
         incoming_trunk_id: int,
         caller_id: str,
@@ -94,7 +95,7 @@ class TransitCallHandler:
 
         # 3. Build dial string
         trunk_endpoint = f"trunk-outgoing-{primary.tid}"
-        dial_string = f"PJSIP/{dial_number}@{trunk_endpoint}"
+        dial_string = trunk(dial_number, trunk_endpoint)
 
         # Failover trunk
         failover_string = ""
@@ -108,7 +109,7 @@ class TransitCallHandler:
             if failover.tech_prefix:
                 fo_number = failover.tech_prefix + fo_number
             fo_endpoint = f"trunk-outgoing-{failover.tid}"
-            failover_string = f"PJSIP/{fo_number}@{fo_endpoint}"
+            failover_string = trunk(fo_number, fo_endpoint)
 
         # 4. Determine CLI
         cli_num = caller_id

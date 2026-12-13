@@ -111,10 +111,13 @@ class RatingService
         // Round up to billing increment
         $billableDuration = (int) (ceil($effectiveDuration / $billingIncrement) * $billingIncrement);
 
-        // cost = (billable_duration / 60) * rate_per_minute + connection_fee
-        $durationMinutes = bcdiv((string) $billableDuration, '60', 10);
-        $usageCost = bcmul($durationMinutes, (string) $rate->rate_per_minute, 10);
-        $totalCost = bcadd($usageCost, (string) $rate->connection_fee, 4);
+        // cost = billable_duration * rate_per_minute / 60 + connection_fee, rounded
+        // (half up) to 4 places: the same result as the engine's Decimal maths
+        // (python billing.rating.calculate_cost). bcmath truncates, so dividing by
+        // 60 first and cutting to 4 places billed 13 s at 0.30/min as 0.0649.
+        $usageCost = bcdiv(bcmul((string) $billableDuration, (string) $rate->rate_per_minute, 10), '60', 20);
+        $exact = bcadd($usageCost, (string) $rate->connection_fee, 20);
+        $totalCost = bcadd($exact, '0.00005', 4); // costs are never negative
 
         return [
             'billable_duration' => $billableDuration,

@@ -1,6 +1,6 @@
 #!/bin/bash
 # rSwitch Server Monitor — runs every 5 minutes via cron
-# Checks CPU, RAM, Disk, Services, Asterisk, MySQL, Python API
+# Checks CPU, RAM, Disk, Services, FreeSWITCH, MySQL, Python API
 # Auto-restarts failed services
 
 LOG=/var/log/rswitch-monitor.log
@@ -31,7 +31,7 @@ if [ "$DISK_USAGE" -gt "$DISK_WARN" ]; then
 fi
 
 # ── Services ──
-for SVC in nginx php8.3-fpm mysql redis-server asterisk; do
+for SVC in nginx php8.3-fpm mysql redis-server freeswitch; do
     if ! systemctl is-active --quiet $SVC 2>/dev/null; then
         ALERTS+="[SERVICE] ${SVC} is DOWN — restarting...\n"
         systemctl restart $SVC 2>/dev/null
@@ -48,10 +48,11 @@ if [ "$SUPERVISOR_DOWN" -gt 0 ]; then
     supervisorctl restart all 2>/dev/null
 fi
 
-# ── Asterisk ──
+# ── FreeSWITCH ──
 ACTIVE_CALLS=0
-if systemctl is-active --quiet asterisk; then
-    ACTIVE_CALLS=$(asterisk -rx 'core show channels count' 2>/dev/null | grep 'active call' | awk '{print $1}')
+if systemctl is-active --quiet freeswitch; then
+    # "show calls count" prints "<N> total."
+    ACTIVE_CALLS=$(fs_cli -x 'show calls count' 2>/dev/null | awk '/total/ {print $1}')
 fi
 
 # ── Python API ──

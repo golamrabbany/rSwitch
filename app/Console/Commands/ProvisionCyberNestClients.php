@@ -15,9 +15,9 @@ use Illuminate\Support\Str;
  * block of Bangladesh-format numbers under a reseller, KYC-approved, prepaid
  * with 0 balance, assigned a rate group, 2 channels each.
  *
- * SIP accounts are provisioned to Asterisk realtime with skipReload, then the
- * forced single codec (ulaw) is widened to ulaw,alaw,g729 (g729 handsets), and
- * a single pjsip reload runs at the very end.
+ * SIP accounts are provisioned with skipReload, then the forced single codec
+ * (ulaw) is widened to ulaw,alaw,g729 (g729 handsets), and a single switch
+ * reload runs at the very end.
  */
 class ProvisionCyberNestClients extends Command
 {
@@ -25,7 +25,7 @@ class ProvisionCyberNestClients extends Command
         {--reseller=46 : Reseller user id to nest clients under}
         {--rate-group=2 : rate_group_id to assign (Client Tariff)}
         {--channels=2 : max_channels for client and SIP}
-        {--codec=ulaw,alaw,g729 : ps_endpoints.allow override for the new endpoints}
+        {--codec=ulaw,alaw,g729 : sip_accounts.codec_allow for the new accounts}
         {--ranges= : Comma-separated inclusive number ranges, e.g. 09603519000-09603519999,09603521000-09603521999 (default = original CyberNest blocks)}
         {--limit=0 : only process the first N numbers (0 = all)}
         {--dry-run : build the CSV + report counts without writing any records}';
@@ -144,14 +144,14 @@ class ProvisionCyberNestClients extends Command
         $bar->finish(); $this->newLine();
         fclose($csv);
 
-        // provision() hardcodes ps_endpoints.allow = DEFAULT_CODEC (ulaw).
+        // FreeSWITCH serves each account's codecs from sip_accounts.codec_allow.
         // Widen it so g729-only handsets don't get 488 Not Acceptable Here.
         if (! $dry && $provisioned) {
             foreach (array_chunk($provisioned, 500) as $idChunk) {
-                DB::table('ps_endpoints')->whereIn('id', $idChunk)->update(['allow' => $codec]);
+                DB::table('sip_accounts')->whereIn('username', $idChunk)->update(['codec_allow' => $codec]);
             }
-            $this->info('Reloading PJSIP (single reload after batch)...');
-            $prov->reloadPjsip();
+            $this->info('Reloading FreeSWITCH ACLs (single reload after batch)...');
+            $prov->reloadSwitch();
         }
 
         $this->info("Done. created={$created} skipped={$skipped} csv={$csvPath}");

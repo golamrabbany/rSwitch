@@ -103,6 +103,13 @@
                             </div>
 
                             <div class="form-group">
+                                <label for="from_domain" class="form-label">From Domain</label>
+                                <input type="text" id="from_domain" name="from_domain" value="{{ old('from_domain', $trunk->from_domain) }}" class="form-input" placeholder="Optional, e.g. 10.246.31.4">
+                                <p class="form-hint">Domain sent in the From header; leave empty to use this server's address</p>
+                                <x-input-error :messages="$errors->get('from_domain')" class="mt-2" />
+                            </div>
+
+                            <div class="form-group">
                                 <label for="transport" class="form-label">Transport</label>
                                 <select id="transport" name="transport" required class="form-input">
                                     <option value="udp" {{ old('transport', $trunk->transport) === 'udp' ? 'selected' : '' }}>UDP</option>
@@ -431,7 +438,7 @@
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                                 </svg>
-                                <span>PJSIP endpoint configured</span>
+                                <span>Switch gateway configured</span>
                             </div>
                             <div class="flex items-center gap-2 text-gray-600">
                                 <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -545,7 +552,7 @@
                                 <svg class="w-4 h-4 text-indigo-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                                 </svg>
-                                <span>Changes trigger PJSIP reload</span>
+                                <span>Changes reload the gateway on the switch</span>
                             </li>
                             <li class="flex items-start gap-2">
                                 <svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

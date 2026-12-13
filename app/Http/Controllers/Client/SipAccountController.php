@@ -42,9 +42,7 @@ class SipAccountController extends Controller
     {
         abort_unless($sipAccount->user_id === auth()->id(), 403);
 
-        $provisioned = DB::table('ps_endpoints')
-            ->where('id', $sipAccount->username)
-            ->exists();
+        $provisioned = $this->provisioning->isProvisioned($sipAccount);
 
         return view('client.sip-accounts.show', compact('sipAccount', 'provisioned'));
     }

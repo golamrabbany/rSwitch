@@ -128,22 +128,8 @@ class SipAccountController extends Controller
                 $contacts = $response->json();
             }
         } catch (\Throwable $e) {
-            // Fallback to direct Asterisk CLI if Python API is unavailable
-            try {
-                $output = shell_exec('sudo /usr/local/sbin/rswitch-asterisk-status contacts 2>/dev/null');
-                if ($output) {
-                    $lookup = array_flip($usernames);
-                    foreach (explode("\n", $output) as $line) {
-                        if (preg_match('/Contact:\s+(\S+)\/sip:\S+@([\d.]+):\d+\S*\s+\S+\s+(Avail|Unavail)/', $line, $m)) {
-                            if (isset($lookup[$m[1]])) {
-                                $contacts[$m[1]] = ['ip' => $m[2], 'status' => $m[3]];
-                            }
-                        }
-                    }
-                }
-            } catch (\Throwable $e2) {
-                // Silently fail
-            }
+            // Engine unreachable: ask FreeSWITCH directly.
+            $contacts = app(\App\Services\FreeSwitch\Registrations::class)->forUsernames($usernames);
         }
 
         return response()->json($contacts);
@@ -231,7 +217,7 @@ class SipAccountController extends Controller
 
         $sip = SipAccount::create($validated);
 
-        // Provision to Asterisk realtime tables
+        // Provision to FreeSWITCH (directory served by the engine)
         $this->provisioning->provision($sip);
 
         AuditService::logCreated($sip, 'sip_account.created');
@@ -246,8 +232,8 @@ class SipAccountController extends Controller
 
         $sipAccount->load('user');
 
-        // Check if provisioned in Asterisk
-        $provisioned = \DB::table('ps_endpoints')->where('id', $sipAccount->username)->exists();
+        // Whether FreeSWITCH will serve this account
+        $provisioned = $this->provisioning->isProvisioned($sipAccount);
 
         return view('admin.sip-accounts.show', compact('sipAccount', 'provisioned'));
     }
@@ -321,7 +307,7 @@ class SipAccountController extends Controller
 
         $sipAccount->update($validated);
 
-        // Re-provision to Asterisk
+        // Re-provision to FreeSWITCH
         if ($sipAccount->status === 'active') {
             $this->provisioning->provision($sipAccount);
         } else {
@@ -340,7 +326,7 @@ class SipAccountController extends Controller
 
         $username = $sipAccount->username;
 
-        // Deprovision from Asterisk first
+        // Deprovision from FreeSWITCH first
         $this->provisioning->deprovision($sipAccount);
 
         AuditService::logAction('sip_account.deleted', $sipAccount, ['username' => $username]);
@@ -370,7 +356,7 @@ class SipAccountController extends Controller
     }
 
     /**
-     * Re-sync the SIP account to Asterisk realtime tables.
+     * Re-sync the SIP account to FreeSWITCH.
      */
     public function reprovision(SipAccount $sipAccount)
     {

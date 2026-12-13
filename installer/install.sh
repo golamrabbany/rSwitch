@@ -17,7 +17,6 @@ NC='\033[0m' # No Color
 
 # Version
 INSTALLER_VERSION="1.4.1"
-ASTERISK_VERSION="20.11.1"
 PHP_VERSION="8.3"
 NODE_VERSION="20"
 
@@ -36,6 +35,11 @@ TIMEZONE="${TIMEZONE:-Asia/Dhaka}"
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# FreeSWITCH build/config library (FS_VERSION, fs_* functions)
+# shellcheck source=lib/freeswitch.sh
+source "$SCRIPT_DIR/lib/freeswitch.sh"
 
 # =============================================================================
 # Helper Functions
@@ -174,6 +178,28 @@ gather_configuration() {
         ADMIN_PASSWORD=$input_pass
     fi
 
+    # SIP addresses. Phones register on the internal profile; carriers use the
+    # external one. With two NICs (phones on the public IP, carriers on a private
+    # carrier-facing IP) both profiles listen on 5060; with one IP carriers use 5080.
+    local default_ip
+    default_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    read -p "IP for phones / SIP accounts [$default_ip]: " input_ip
+    FS_INTERNAL_IP=${input_ip:-$default_ip}
+    read -p "IP for carrier trunks [$FS_INTERNAL_IP]: " input_ip
+    FS_EXTERNAL_IP=${input_ip:-$FS_INTERNAL_IP}
+    export FS_INTERNAL_IP FS_EXTERNAL_IP
+
+    # FreeSWITCH secrets: ESL (engine/Laravel -> FreeSWITCH), mod_xml_curl
+    # (FreeSWITCH -> engine), and the per-stream live-listen HMAC key.
+    FREESWITCH_ESL_PASSWORD=$(generate_password)
+    FREESWITCH_XML_SECRET=$(openssl rand -hex 32)
+    LISTEN_STREAM_SECRET=$(openssl rand -hex 32)
+    LISTEN_TOKEN_SECRET=$(openssl rand -hex 32)
+    # Internal SIP domain: force-register-domain maps every realm onto it, so it
+    # only has to match between FreeSWITCH and the engine (as in Docker).
+    FREESWITCH_DOMAIN="rswitch.local"
+    export FREESWITCH_ESL_PASSWORD FREESWITCH_XML_SECRET FREESWITCH_DOMAIN
+
     # Installation directory
     read -p "Installation directory [$INSTALL_DIR]: " input_dir
     INSTALL_DIR=${input_dir:-$INSTALL_DIR}
@@ -213,7 +239,9 @@ gather_configuration() {
     echo "  SSL Type:         $SSL_TYPE"
     echo "  PHP Version:      $PHP_VERSION"
     echo "  Node Version:     $NODE_VERSION"
-    echo "  Asterisk:         $ASTERISK_VERSION"
+    echo "  FreeSWITCH:       $FS_VERSION (built from source)"
+    echo "  Phone SIP IP:     $FS_INTERNAL_IP"
+    echo "  Carrier SIP IP:   $FS_EXTERNAL_IP"
     echo ""
 
     read -p "Proceed with installation? (Y/n): " -n 1 -r
@@ -579,637 +607,25 @@ install_nginx() {
     log_success "Nginx installed"
 }
 
-setup_asterisk_cli_access() {
-    # Fixed read-only wrapper so the web UI can query Asterisk status WITHOUT
-    # granting www-data sudo on the asterisk binary (a wildcard grant would allow
-    # `asterisk -C <file>` / module-loading -> root code execution).
-    cat > /usr/local/sbin/rswitch-asterisk-status << 'WRAP'
-#!/bin/bash
-set -euo pipefail
-case "${1:-}" in
-    contacts)  exec /usr/sbin/asterisk -rx "pjsip show contacts" ;;
-    endpoints) exec /usr/sbin/asterisk -rx "pjsip show endpoints" ;;
-    *) echo "usage: ${0##*/} {contacts|endpoints}" >&2; exit 2 ;;
-esac
-WRAP
-    chmod 0755 /usr/local/sbin/rswitch-asterisk-status
-    chown root:root /usr/local/sbin/rswitch-asterisk-status
-    echo 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/rswitch-asterisk-status contacts, /usr/local/sbin/rswitch-asterisk-status endpoints' > /etc/sudoers.d/asterisk-www-data
-    chmod 440 /etc/sudoers.d/asterisk-www-data
-}
+# FreeSWITCH: built from source with the same pinned refs as docker/freeswitch,
+# configured from docker/freeswitch/conf (see installer/lib/freeswitch.sh).
+install_freeswitch() {
+    log_step "Installing FreeSWITCH $FS_VERSION"
 
-install_asterisk() {
-    log_step "Installing Asterisk $ASTERISK_VERSION"
+    fs_install_build_deps
+    fs_build_from_source "$REPO_ROOT"
+    fs_setup_dirs
+    fs_install_config "$REPO_ROOT"
+    fs_write_env
+    fs_install_systemd_unit "$REPO_ROOT"
 
-    # Prefer the distribution's Asterisk package. The pinned source tarball at
-    # downloads.asterisk.org is frequently pruned (404s); the distro package ships
-    # a compatible Asterisk 20.x with chan_pjsip + res_odbc, which is what rSwitch
-    # needs. Fall back to the source build only if no package is available.
-    if command -v asterisk &>/dev/null || apt-cache show asterisk &>/dev/null 2>&1 || { command -v dnf &>/dev/null && dnf list asterisk &>/dev/null 2>&1; }; then
-        log_info "Installing Asterisk from distribution packages..."
-        if [[ "$OS" == "centos" || "$OS" == "almalinux" ]]; then
-            dnf install -y -q asterisk asterisk-odbc 2>/dev/null || true
-        else
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unixodbc odbc-mariadb asterisk asterisk-modules asterisk-config 2>/dev/null || true
-        fi
-        useradd -r -d /var/lib/asterisk -s /bin/false asterisk 2>/dev/null || true
-        usermod -aG audio,dialout asterisk 2>/dev/null || true
-        setup_asterisk_cli_access
-        systemctl enable asterisk 2>/dev/null || true
-        log_success "Asterisk installed from distribution packages"
-        return 0
-    fi
-
-    # Install build dependencies
-    log_info "Installing Asterisk build dependencies..."
-    if [[ "$OS" == "centos" || "$OS" == "almalinux" ]]; then
-        dnf groupinstall -y -q "Development Tools"
-        dnf install -y -q \
-            ncurses-devel \
-            jansson-devel \
-            libxml2-devel \
-            sqlite-devel \
-            libuuid-devel \
-            openssl-devel \
-            libedit-devel \
-            libsrtp-devel \
-            spandsp-devel \
-            libcurl-devel \
-            newt-devel \
-            libogg-devel \
-            libvorbis-devel \
-            speex-devel \
-            unbound-devel \
-            unixODBC \
-            unixODBC-devel \
-            mariadb-connector-odbc \
-            mariadb-devel \
-            freetds-devel \
-            libpq-devel \
-            opus-devel
-    else
-        apt-get install -y -qq \
-            build-essential \
-            libncurses5-dev \
-            libjansson-dev \
-            libxml2-dev \
-            libsqlite3-dev \
-            uuid-dev \
-            libssl-dev \
-            libedit-dev \
-            libsrtp2-dev \
-            libspandsp-dev \
-            libcurl4-openssl-dev \
-            libnewt-dev \
-            libogg-dev \
-            libvorbis-dev \
-            libspeex-dev \
-            libspeexdsp-dev \
-            libunbound-dev \
-            unixodbc \
-            unixodbc-dev \
-            odbc-mariadb \
-            libmariadb-dev \
-            libmariadb-dev-compat \
-            freetds-dev \
-            libpq-dev \
-            libopus-dev \
-            libvpb-dev \
-            subversion
-    fi
-
-    # Download Asterisk
-    log_info "Downloading Asterisk $ASTERISK_VERSION..."
-    cd /usr/src
-    if [[ ! -f asterisk-${ASTERISK_VERSION}.tar.gz ]]; then
-        wget -q https://downloads.asterisk.org/pub/telephony/asterisk/asterisk-${ASTERISK_VERSION}.tar.gz
-    fi
-    if [[ ! -d asterisk-${ASTERISK_VERSION} ]]; then
-        tar -xzf asterisk-${ASTERISK_VERSION}.tar.gz
-    fi
-    cd asterisk-${ASTERISK_VERSION}
-
-    # Install MP3 support
-    log_info "Installing MP3 support..."
-    contrib/scripts/get_mp3_source.sh || true
-
-    # Install prerequisites
-    log_info "Installing Asterisk prerequisites..."
-    export DEBIAN_FRONTEND=noninteractive
-    yes | contrib/scripts/install_prereq install || true
-
-    # Configure
-    log_info "Configuring Asterisk..."
-    ./configure --with-pjproject-bundled --with-jansson-bundled
-
-    # Select modules
-    make menuselect.makeopts
-    menuselect/menuselect \
-        --enable chan_pjsip \
-        --enable res_pjsip \
-        --enable res_pjsip_session \
-        --enable res_pjsip_transport_websocket \
-        --enable res_http_websocket \
-        --enable res_agi \
-        --enable res_odbc \
-        --enable res_config_odbc \
-        --enable cdr_odbc \
-        --enable cdr_custom \
-        --enable func_odbc \
-        --enable res_realtime \
-        --enable CORE-SOUNDS-EN-WAV \
-        --enable CORE-SOUNDS-EN-ULAW \
-        --enable CORE-SOUNDS-EN-ALAW \
-        --enable MOH-OPSOUND-WAV \
-        --enable MOH-OPSOUND-ULAW \
-        --enable MOH-OPSOUND-ALAW \
-        --enable EXTRA-SOUNDS-EN-WAV \
-        --enable format_mp3 \
-        menuselect.makeopts
-
-    # Compile and install
-    log_info "Compiling Asterisk (this may take a while)..."
-    make -j$(nproc)
-    make install
-    make samples
-    make config
-
-    # Create asterisk user
-    log_info "Creating asterisk user..."
-    useradd -r -d /var/lib/asterisk -s /bin/false asterisk 2>/dev/null || true
-    usermod -aG audio,dialout asterisk
-
-    # Set permissions
-    chown -R asterisk:asterisk /var/lib/asterisk
-    chown -R asterisk:asterisk /var/log/asterisk
-    chown -R asterisk:asterisk /var/spool/asterisk
-    chown -R asterisk:asterisk /var/run/asterisk
-    chown -R asterisk:asterisk /etc/asterisk
-
-    # Configure asterisk.conf to run as asterisk user
-    sed -i 's/^;runuser = .*/runuser = asterisk/' /etc/asterisk/asterisk.conf
-    sed -i 's/^;rungroup = .*/rungroup = asterisk/' /etc/asterisk/asterisk.conf
-
-    # Allow www-data (PHP) to query Asterisk CLI for registration status
-    setup_asterisk_cli_access
-    log_info "Configured sudoers for www-data to access Asterisk CLI"
-
-    # Ensure no dangerous rasterisk killer cron jobs exist
-    if crontab -l 2>/dev/null | grep -q 'pkill.*rasterisk'; then
-        crontab -l 2>/dev/null | grep -v 'pkill.*rasterisk' | crontab -
-        log_warning "Removed dangerous rasterisk killer from crontab"
-    fi
-    rm -f /usr/local/bin/asterisk-cleanup
-
-    # Enable Asterisk to start on boot
-    systemctl enable asterisk 2>/dev/null || true
-
-    # Cleanup
-    cd /usr/src
-    rm -rf asterisk-${ASTERISK_VERSION}.tar.gz
-
-    log_success "Asterisk $ASTERISK_VERSION installed"
-}
-
-configure_odbc() {
-    log_step "Configuring ODBC for Asterisk Realtime"
-
-    # Configure ODBC
-    cat > /etc/odbcinst.ini << 'EOF'
-[MariaDB]
-Description = MariaDB Connector/ODBC
-Driver = /usr/lib/x86_64-linux-gnu/odbc/libmaodbc.so
-Driver64 = /usr/lib/x86_64-linux-gnu/odbc/libmaodbc.so
-Setup = /usr/lib/x86_64-linux-gnu/odbc/libodbcmyS.so
-UsageCount = 1
-EOF
-
-    cat > /etc/odbc.ini << EOF
-[rswitch]
-Description = rSwitch Database
-Driver = MariaDB
-Server = localhost
-Database = ${DB_NAME}
-User = ${DB_USER}
-Password = ${DB_PASS}
-Port = 3306
-Socket = /var/run/mysqld/mysqld.sock
-Option = 3
-EOF
-
-    # Configure Asterisk res_odbc
-    cat > /etc/asterisk/res_odbc.conf << EOF
-[rswitch]
-enabled => yes
-dsn => rswitch
-username => ${DB_USER}
-password => ${DB_PASS}
-pre-connect => yes
-sanitysql => select 1
-max_connections => 100
-connect_timeout => 10
-logging => no
-EOF
-
-    log_success "ODBC configured"
-}
-
-configure_asterisk() {
-    log_step "Configuring Asterisk for rSwitch"
-
-    # PJSIP configuration — sized for 1000-1200 concurrent calls + 50-70 cps
-    # [system] threadpool: default max=50 chokes at ~50 concurrent INVITEs.
-    cat > /etc/asterisk/pjsip.conf << 'EOF'
-[global]
-type=global
-max_initial_qualify_time=4
-keep_alive_interval=30
-user_agent=rSwitch 2.01
-
-[system]
-type=system
-threadpool_initial_size=80
-threadpool_auto_increment=40
-threadpool_max_size=400
-threadpool_idle_timeout=60
-
-[transport-udp]
-type=transport
-protocol=udp
-bind=0.0.0.0:5060
-cos=5
-tos=0xB8
-
-[transport-tcp]
-type=transport
-protocol=tcp
-bind=0.0.0.0:5060
-
-; [transport-tls]
-; type=transport
-; protocol=tls
-; bind=0.0.0.0:5061
-; cert_file=/etc/asterisk/keys/asterisk.crt
-; priv_key_file=/etc/asterisk/keys/asterisk.key
-; method=tlsv1_2
-
-#include pjsip_trunks.conf
-EOF
-
-    # Create empty trunks file
-    touch /etc/asterisk/pjsip_trunks.conf
-    chown asterisk:asterisk /etc/asterisk/pjsip_trunks.conf
-
-    # Realtime configuration
-    cat > /etc/asterisk/extconfig.conf << 'EOF'
-[settings]
-ps_endpoints => odbc,rswitch,ps_endpoints
-ps_auths => odbc,rswitch,ps_auths
-ps_aors => odbc,rswitch,ps_aors
-ps_contacts => odbc,rswitch,ps_contacts
-ps_endpoint_id_ips => odbc,rswitch,ps_endpoint_id_ips
-EOF
-
-    # Sorcery configuration (PJSIP realtime mapping)
-    cat > /etc/asterisk/sorcery.conf << 'EOF'
-[res_pjsip]
-endpoint=realtime,ps_endpoints
-auth=realtime,ps_auths
-aor=realtime,ps_aors
-contact=realtime,ps_contacts
-
-[res_pjsip_endpoint_identifier_ip]
-identify=realtime,ps_endpoint_id_ips
-EOF
-
-    # RTP configuration — 30000 ports = 7500 RTP/RTCP pairs (1000-1200 concurrent + margin)
-    cat > /etc/asterisk/rtp.conf << 'EOF'
-[general]
-rtpstart=10000
-rtpend=40000
-strictrtp=yes
-icesupport=no
-stunaddr=
-EOF
-
-    # Extensions configuration (Python FastAGI call control on port 4573)
-    if [[ -f "${INSTALL_DIR}/docker/asterisk/conf/extensions.conf" ]]; then
-        cp "${INSTALL_DIR}/docker/asterisk/conf/extensions.conf" /etc/asterisk/extensions.conf
-    else
-        cat > /etc/asterisk/extensions.conf << 'EOF'
-[general]
-static=yes
-writeprotect=yes
-clearglobalvars=yes
-
-[globals]
-AGI_HOST=127.0.0.1
-AGI_PORT=4573
-
-[from-internal]
-exten => _X.,1,NoOp(Outbound call from ${CALLERID(all)} to ${EXTEN})
- same => n,Set(CHANNEL(language)=en)
- same => n,Set(CHANNEL(hangup_handler_push)=hangup-handler,s,1)
- same => n,AGI(agi://${AGI_HOST}:${AGI_PORT}/route_outbound)
- same => n,GotoIf($["${AGISTATUS}" != "SUCCESS"]?error)
- same => n,GotoIf($["${ROUTE_ACTION}" = "REJECT"]?reject)
- same => n,GotoIf($["${ROUTE_ACTION}" = "DIAL_INTERNAL"]?internal)
- same => n,Set(CALLERID(name)=${ROUTE_CLI_NAME})
- same => n,Set(CALLERID(num)=${ROUTE_CLI_NUM})
- same => n,ExecIf($["${RECORD_CALL}" = "1"]?MixMonitor(/var/spool/asterisk/recording/${CDR_UUID}.wav,b))
- same => n,Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT)
- same => n,GotoIf($["${DIALSTATUS}" = "ANSWER"]?done)
- same => n,GotoIf($["${ROUTE_FAILOVER}" = ""]?done)
- same => n,Dial(${ROUTE_FAILOVER},${ROUTE_DIAL_TIMEOUT},gT)
- same => n,Goto(done)
- same => n(internal),Set(CALLERID(name)=${ROUTE_CLI_NAME})
- same => n,Set(CALLERID(num)=${ROUTE_CLI_NUM})
- same => n,Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT)
- same => n,Goto(done)
- same => n(reject),Answer()
- same => n,Playback(ss-noservice)
- same => n,Hangup()
- same => n(error),Answer()
- same => n,Playback(an-error-has-occurred)
- same => n,Hangup()
- same => n(done),Hangup()
-
-[from-trunk]
-exten => _X.,1,NoOp(Inbound call from ${CALLERID(all)} to DID ${EXTEN})
- same => n,Set(CHANNEL(language)=en)
- same => n,Set(TRUNK_ENDPOINT=${CHANNEL(pjsip,endpoint)})
- same => n,Set(CHANNEL(hangup_handler_push)=hangup-handler,s,1)
- same => n,AGI(agi://${AGI_HOST}:${AGI_PORT}/route_inbound)
- same => n,GotoIf($["${AGISTATUS}" != "SUCCESS"]?error)
- same => n,GotoIf($["${ROUTE_ACTION}" = "REJECT"]?reject)
- same => n,Dial(${ROUTE_DIAL_STRING},${ROUTE_DIAL_TIMEOUT},gT)
- same => n,Goto(done)
- same => n(reject),Answer()
- same => n,Playback(ss-noservice)
- same => n,Hangup()
- same => n(error),Answer()
- same => n,Playback(an-error-has-occurred)
- same => n,Hangup()
- same => n(done),Hangup()
-
-[hangup-handler]
-exten => s,1,NoOp(Hangup handler — CDR UUID: ${CDR_UUID})
- same => n,GotoIf($["${CDR_UUID}" = ""]?done)
- same => n,Set(CALL_DURATION=${CDR(duration)})
- same => n,Set(CALL_BILLSEC=${CDR(billsec)})
- same => n,AGI(agi://${AGI_HOST}:${AGI_PORT}/call_end)
- same => n(done),Return()
-
-[echo-test]
-exten => 600,1,Answer()
- same => n,Playback(demo-echotest)
- same => n,Echo()
- same => n,Playback(demo-echodone)
- same => n,Hangup()
-EOF
-    fi
-
-    # Modules — hardened: only load what rSwitch needs
-    cat > /etc/asterisk/modules.conf << 'EOF'
-[modules]
-autoload = yes
-preload = res_odbc.so
-preload = res_config_odbc.so
-
-; Unused channel drivers
-noload = chan_alsa.so
-noload = chan_console.so
-noload = chan_skinny.so
-noload = chan_unistim.so
-noload = chan_phone.so
-noload = chan_mgcp.so
-noload = chan_oss.so
-noload = chan_sip.so
-noload = chan_iax2.so
-noload = chan_dahdi.so
-noload = chan_motif.so
-noload = chan_rtp.so
-
-; Unused apps
-noload = app_agent_pool.so
-noload = app_alarmreceiver.so
-noload = app_dictate.so
-noload = app_disa.so
-noload = app_dtmfstore.so
-noload = app_externalivr.so
-noload = app_followme.so
-noload = app_jack.so
-noload = app_mf.so
-noload = app_minivm.so
-noload = app_morsecode.so
-noload = app_mp3.so
-noload = app_privacy.so
-noload = app_sf.so
-noload = app_signal.so
-noload = app_sms.so
-noload = app_stream_echo.so
-noload = app_test.so
-noload = app_waitforcond.so
-noload = app_waitforring.so
-noload = app_waitforsilence.so
-noload = app_zapateller.so
-noload = app_festival.so
-noload = app_amd.so
-noload = app_getcpeid.so
-noload = app_adsiprog.so
-
-; ARI REST API (not used, security risk)
-noload = res_ari.so
-noload = res_ari_applications.so
-noload = res_ari_asterisk.so
-noload = res_ari_bridges.so
-noload = res_ari_channels.so
-noload = res_ari_device_states.so
-noload = res_ari_endpoints.so
-noload = res_ari_events.so
-noload = res_ari_model.so
-noload = res_ari_playbacks.so
-noload = res_ari_recordings.so
-noload = res_ari_sounds.so
-
-; Unused codecs
-noload = codec_codec2.so
-noload = codec_lpc10.so
-noload = codec_ilbc.so
-noload = codec_speex.so
-noload = codec_g726.so
-
-; Unused CDR/CEL backends
-noload = cdr_adaptive_odbc.so
-noload = cdr_pgsql.so
-noload = cdr_tds.so
-noload = cdr_sqlite3_custom.so
-noload = cdr_radius.so
-noload = cdr_odbc.so
-noload = cel_pgsql.so
-noload = cel_tds.so
-noload = cel_sqlite3_custom.so
-noload = cel_radius.so
-noload = cel_odbc.so
-
-; Unused resource modules
-noload = res_pjsip_phoneprov.so
-noload = res_config_pgsql.so
-noload = res_config_ldap.so
-noload = res_config_sqlite3.so
-noload = res_config_curl.so
-noload = res_hep.so
-noload = res_hep_pjsip.so
-noload = res_hep_rtcp.so
-noload = res_calendar.so
-noload = res_fax.so
-noload = res_fax_spandsp.so
-noload = res_adsi.so
-noload = res_smdi.so
-noload = res_snmp.so
-noload = res_xmpp.so
-noload = res_phoneprov.so
-noload = res_ael_share.so
-noload = res_prometheus.so
-noload = res_statsd.so
-noload = res_rtp_multicast.so
-noload = res_geolocation.so
-noload = res_stun_monitor.so
-noload = res_tonedetect.so
-noload = res_corosync.so
-noload = res_calendar_caldav.so
-noload = res_calendar_icalendar.so
-noload = res_calendar_exchange.so
-noload = res_calendar_ews.so
-noload = res_pjsip_geolocation.so
-noload = res_pjsip_phoneprov_provider.so
-noload = res_aeap.so
-
-; Unused PBX
-noload = pbx_lua.so
-noload = pbx_ael.so
-noload = pbx_dundi.so
-noload = pbx_realtime.so
-
-; Unused formats
-noload = format_g719.so
-noload = format_g723.so
-noload = format_g726.so
-noload = format_g729.so
-noload = format_h263.so
-noload = format_h264.so
-noload = format_ilbc.so
-noload = format_ogg_speex.so
-noload = format_ogg_vorbis.so
-noload = format_siren14.so
-noload = format_siren7.so
-noload = format_vox.so
-EOF
-
-    # Manager configuration (AMI)
-    AMI_SECRET=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)
-    LISTEN_TOKEN_SECRET=$(openssl rand -hex 32)
-    cat > /etc/asterisk/manager.conf << EOF
-[general]
-enabled = yes
-port = 5038
-bindaddr = 127.0.0.1
-webenabled = no
-
-[rswitch]
-secret = ${AMI_SECRET}
-deny = 0.0.0.0/0.0.0.0
-permit = 127.0.0.1/255.255.255.255
-read = command,system,call,cdr
-write = command,system,call,originate
-EOF
-
-    # Logger configuration (with security log for Fail2Ban)
-    cat > /etc/asterisk/logger.conf << 'EOF'
-[general]
-dateformat=%F %T.%3q
-
-[logfiles]
-console => notice,warning,error
-messages => notice,warning,error
-full => notice,warning,error,debug,verbose
-security => security
-EOF
-
-    # Asterisk core configuration
-    # Detect module path for this OS
-    if [[ -d "/usr/lib/x86_64-linux-gnu/asterisk/modules" ]]; then
-        AST_MOD_DIR="/usr/lib/x86_64-linux-gnu/asterisk/modules"
-    elif [[ -d "/usr/lib64/asterisk/modules" ]]; then
-        AST_MOD_DIR="/usr/lib64/asterisk/modules"
-    else
-        AST_MOD_DIR="/usr/lib/asterisk/modules"
-    fi
-
-    # maxload is a circuit breaker compared against the 1-minute load average.
-    # A fixed 0.9 rejected ALL calls ("call limit reached") on multi-core boxes
-    # the moment load crossed ~one busy core — scale it to the CPU count instead.
-    ASTERISK_MAXLOAD=$(awk "BEGIN{printf \"%.1f\", $(nproc)*0.9}")
-    cat > /etc/asterisk/asterisk.conf << EOF
-[directories]
-astetcdir => /etc/asterisk
-astmoddir => ${AST_MOD_DIR}
-astvarlibdir => /var/lib/asterisk
-astdbdir => /var/lib/asterisk
-astkeydir => /var/lib/asterisk
-astdatadir => /usr/share/asterisk
-astagidir => /usr/share/asterisk/agi-bin
-astspooldir => /var/spool/asterisk
-astrundir => /var/run/asterisk
-astlogdir => /var/log/asterisk
-
-[options]
-runuser = asterisk
-rungroup = asterisk
-verbose = 1
-debug = 0
-highpriority = yes
-maxcalls = 3000
-maxload = ${ASTERISK_MAXLOAD}
-cache_record_files = yes
-transmit_silence = yes
-hideconnect = yes
-live_dangerously = no
-timestamp = yes
-EOF
-
-    # Create voicebroadcast + voice-files directories
-    mkdir -p /var/spool/asterisk/voicebroadcast
-    mkdir -p /var/spool/asterisk/outgoing
-    mkdir -p /var/spool/asterisk/recording
-    chown asterisk:asterisk /var/spool/asterisk/voicebroadcast
-    chmod 775 /var/spool/asterisk/voicebroadcast
-    chown asterisk:asterisk /var/spool/asterisk/recording
-    # outgoing: www-data writes .call files, asterisk reads them
-    chown asterisk:asterisk /var/spool/asterisk/outgoing
-    chmod 775 /var/spool/asterisk/outgoing
-    usermod -aG asterisk www-data 2>/dev/null || true
+    # Laravel stores uploaded voice files here before converting them.
     mkdir -p "$INSTALL_DIR/storage/app/private/voice-files"
     chown www-data:www-data "$INSTALL_DIR/storage/app/private/voice-files"
 
-    # File descriptor limits — high for 3000+ concurrent calls
-    cat > /etc/security/limits.d/asterisk.conf << 'LIMEOF'
-asterisk soft nofile 131072
-asterisk hard nofile 131072
-LIMEOF
-
-    mkdir -p /etc/systemd/system/asterisk.service.d
-    cat > /etc/systemd/system/asterisk.service.d/limits.conf << 'LIMEOF'
-[Service]
-LimitNOFILE=131072
-LimitCORE=infinity
-Nice=-10
-LIMEOF
-    systemctl daemon-reload
-
     # Kernel tuning for high-volume SIP/RTP
-    cat > /etc/sysctl.d/99-rswitch-asterisk.conf << 'SYSEOF'
-# rSwitch Asterisk Performance Tuning
+    cat > /etc/sysctl.d/99-rswitch-voip.conf << 'SYSEOF'
+# rSwitch SIP/RTP performance tuning
 # Network buffers for SIP/RTP traffic
 net.core.rmem_max = 26214400
 net.core.wmem_max = 26214400
@@ -1236,32 +652,32 @@ net.netfilter.nf_conntrack_udp_timeout_stream = 60
 # File handles — raised for 1000+ concurrent calls
 fs.file-max = 524288
 SYSEOF
-    sysctl -p /etc/sysctl.d/99-rswitch-asterisk.conf 2>/dev/null || true
+    sysctl -p /etc/sysctl.d/99-rswitch-voip.conf 2>/dev/null || true
     log_success "Kernel tuning applied"
 
-    # Create SSL directory
-    mkdir -p /etc/asterisk/keys
-    chown asterisk:asterisk /etc/asterisk/keys
+    # Started after the engine is up (configure_supervisor): FreeSWITCH fetches
+    # its directory and ACLs from the engine's /freeswitch/xml at load time.
+    log_success "FreeSWITCH $FS_VERSION installed"
+}
 
-    # Set ownership
-    chown -R asterisk:asterisk /etc/asterisk
-
-    # Deploy IVR sound files
-    log_info "Deploying IVR sound files..."
-    AST_SOUNDS="/usr/share/asterisk/sounds/en"
-    if [[ ! -d "$AST_SOUNDS" ]]; then
-        AST_SOUNDS="/var/lib/asterisk/sounds/en"
-    fi
-    mkdir -p "${AST_SOUNDS}/IVR"
-    if [[ -f "${INSTALL_DIR}/IVR/wrong_number.gsm" ]]; then
-        cp "${INSTALL_DIR}/IVR/wrong_number.gsm" "${AST_SOUNDS}/IVR/wrong_number.gsm"
-    fi
-    chown -R asterisk:asterisk "${AST_SOUNDS}/IVR"
-
-    # Enable Asterisk service
-    systemctl enable asterisk
-
-    log_success "Asterisk configured for rSwitch"
+# FreeSWITCH loads its directory and ACLs from the engine (/freeswitch/xml), so it
+# starts once the engine runs under Supervisor.
+start_freeswitch() {
+    log_step "Starting FreeSWITCH"
+    local i
+    for i in $(seq 1 30); do
+        curl -fsS -o /dev/null http://127.0.0.1:8001/api/health 2>/dev/null && break
+        sleep 1
+    done
+    systemctl restart freeswitch
+    for i in $(seq 1 30); do
+        if [[ "$(fs_cli -x 'sofia status' 2>/dev/null | grep -c RUNNING)" -ge 2 ]]; then
+            log_success "FreeSWITCH running (both Sofia profiles up)"
+            return 0
+        fi
+        sleep 1
+    done
+    log_warning "FreeSWITCH did not report both Sofia profiles RUNNING — check: journalctl -u freeswitch"
 }
 
 install_application() {
@@ -1326,27 +742,22 @@ install_application() {
     # Ensure .env is owned by web user before artisan commands
     chown ${WEB_USER}:${WEB_USER} .env
 
-    # Add AGI and AMI configuration
-    # Read AMI secret from manager.conf (generated during configure_asterisk)
-    AMI_SECRET_FOR_ENV=$(grep '^secret' /etc/asterisk/manager.conf 2>/dev/null | head -1 | awk -F'= ' '{print $2}' | tr -d ' ')
-
+    # FreeSWITCH, engine and live-listen settings.
     # Drop any keys the block below defines, so they aren't duplicated. phpdotenv
     # uses the FIRST occurrence, so a stale empty key (from .env.example) would win.
-    sed -i -E '/^(AGI_HOST|AGI_PORT|AMI_HOST|AMI_PORT|AMI_USER|AMI_SECRET|BROADCAST_VOICE_PATH|PYTHON_API_URL|LISTEN_TOKEN_SECRET)=/d' .env
+    sed -i -E '/^(AGI_HOST|AGI_PORT|AMI_HOST|AMI_PORT|AMI_USER|AMI_SECRET|FREESWITCH_[A-Z_]+|RECORDING_PATH|BROADCAST_VOICE_PATH|PYTHON_API_URL|LISTEN_TOKEN_SECRET)=/d' .env
 
     cat >> .env << EOF
 
-# Asterisk AGI Server (Python FastAGI)
-AGI_HOST=127.0.0.1
-AGI_PORT=4573
+# FreeSWITCH (ESL on localhost; Laravel writes trunk gateways and reloads them)
+FREESWITCH_ESL_HOST=127.0.0.1
+FREESWITCH_ESL_PORT=8021
+FREESWITCH_ESL_PASSWORD=${FREESWITCH_ESL_PASSWORD}
+FREESWITCH_DOMAIN=${FREESWITCH_DOMAIN}
+FREESWITCH_GATEWAY_DIR=${FS_GATEWAY_DIR}
+RECORDING_PATH=${FS_RECORDING_DIR}
 
-# Asterisk AMI
-AMI_HOST=127.0.0.1
-AMI_PORT=5038
-AMI_USER=rswitch
-AMI_SECRET=${AMI_SECRET_FOR_ENV}
-
-BROADCAST_VOICE_PATH=/var/spool/asterisk/voicebroadcast
+BROADCAST_VOICE_PATH=${FS_VOICE_DIR}
 
 # Python Billing API (bare metal = localhost:8001)
 PYTHON_API_URL=http://127.0.0.1:8001
@@ -1361,25 +772,6 @@ EOF
     # Run migrations
     log_info "Running database migrations..."
     sudo -u ${WEB_USER} php artisan migrate --force
-
-    # Fix ps_contacts table for Asterisk 20+ compatibility
-    log_info "Updating ps_contacts table for Asterisk compatibility..."
-    mysql -u${DB_USER} -p"${DB_PASS}" ${DB_NAME} -e "
-        ALTER TABLE ps_contacts
-            ADD COLUMN IF NOT EXISTS via_addr VARCHAR(40) DEFAULT NULL,
-            ADD COLUMN IF NOT EXISTS via_port INT DEFAULT NULL,
-            ADD COLUMN IF NOT EXISTS call_id VARCHAR(255) DEFAULT NULL,
-            ADD COLUMN IF NOT EXISTS endpoint VARCHAR(40) DEFAULT NULL,
-            ADD COLUMN IF NOT EXISTS prune_on_boot VARCHAR(5) DEFAULT 'no',
-            ADD COLUMN IF NOT EXISTS authenticate_qualify VARCHAR(5) DEFAULT 'no',
-            ADD COLUMN IF NOT EXISTS qualify_timeout FLOAT DEFAULT 3.0;
-    " 2>/dev/null || {
-        # MySQL < 8.0.16 doesn't support IF NOT EXISTS for ADD COLUMN
-        for col in "via_addr VARCHAR(40)" "via_port INT" "call_id VARCHAR(255)" "endpoint VARCHAR(40)" "prune_on_boot VARCHAR(5) DEFAULT 'no'" "authenticate_qualify VARCHAR(5) DEFAULT 'no'" "qualify_timeout FLOAT DEFAULT 3.0"; do
-            COL_NAME=$(echo "$col" | awk '{print $1}')
-            mysql -u${DB_USER} -p"${DB_PASS}" ${DB_NAME} -e "ALTER TABLE ps_contacts ADD COLUMN $col;" 2>/dev/null || true
-        done
-    }
 
     # Seed database
     log_info "Seeding database..."
@@ -1453,23 +845,29 @@ install_python_services() {
         FLUSH PRIVILEGES;
     " 2>/dev/null || log_warning "Python DB user may already exist"
 
-    # Read AMI secret from Asterisk manager.conf
-    AMI_SECRET_VALUE=$(grep '^secret' /etc/asterisk/manager.conf 2>/dev/null | head -1 | awk -F'= ' '{print $2}' | tr -d ' ')
-    if [[ -z "$AMI_SECRET_VALUE" ]]; then
-        AMI_SECRET_VALUE="${DB_PASS}"
-    fi
-
     cat > .env << EOF
 DATABASE_URL=mysql+pymysql://python_svc:${PYTHON_DB_PASS}@127.0.0.1:3306/${DB_NAME}
 ASYNC_DATABASE_URL=mysql+aiomysql://python_svc:${PYTHON_DB_PASS}@127.0.0.1:3306/${DB_NAME}
 REDIS_URL=redis://127.0.0.1:6379/0
-ASTERISK_AMI_HOST=127.0.0.1
-ASTERISK_AMI_PORT=5038
-ASTERISK_AMI_USER=rswitch
-ASTERISK_AMI_SECRET=${AMI_SECRET_VALUE}
+# Every key here must be a Settings field (shared/config.py)
+# FreeSWITCH event socket (engine -> FreeSWITCH)
+FS_ESL_HOST=127.0.0.1
+FS_ESL_PORT=8021
+FS_ESL_PASSWORD=${FREESWITCH_ESL_PASSWORD}
+FS_DOMAIN=${FREESWITCH_DOMAIN}
+FS_XML_SECRET=${FREESWITCH_XML_SECRET}
+# Per-call outbound sockets (FreeSWITCH -> engine), localhost only
+ENGINE_ESL_HOST=127.0.0.1
+ENGINE_ESL_PORT=8084
+ENGINE_ESL_ADDR=127.0.0.1:8084
+ENGINE_WS_BASE=ws://127.0.0.1:8001
+RECORDING_PATH=${FS_RECORDING_DIR}
+VOICE_PATH=${FS_VOICE_DIR}
+SOUNDS_PATH=${FS_SOUNDS_DIR}
 DEBUG=false
 LOG_LEVEL=info
 LISTEN_TOKEN_SECRET=${LISTEN_TOKEN_SECRET}
+LISTEN_STREAM_SECRET=${LISTEN_STREAM_SECRET}
 EOF
 
     # Fix ownership
@@ -1550,6 +948,12 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
+    }
+
+    # FreeSWITCH streams listened-to call audio straight to the engine; this
+    # endpoint is never for browsers, so it is not exposed through nginx.
+    location /ws/fs-audio/ {
+        return 403;
     }
 
     # rSwitch: live-calls WebSocket -> Python engine (FastAPI on :8001)
@@ -1718,6 +1122,11 @@ EOF
 configure_firewall() {
     log_step "Configuring Firewall"
 
+    # Carrier profile port (5060 on a second IP, 5080 when sharing the phone IP).
+    local carrier_port
+    carrier_port=$(sed -n 's/^FS_EXTERNAL_PORT=//p' "$FS_ENV_FILE" 2>/dev/null)
+    carrier_port=${carrier_port:-5080}
+
     if [[ "$OS" == "centos" || "$OS" == "almalinux" ]]; then
         # Enable firewalld
         systemctl start firewalld
@@ -1733,9 +1142,12 @@ configure_firewall() {
         # Allow SIP
         firewall-cmd --permanent --add-port=5060/udp
         firewall-cmd --permanent --add-port=5060/tcp
-        firewall-cmd --permanent --add-port=5061/tcp
+        firewall-cmd --permanent --add-port=${carrier_port}/udp
+        firewall-cmd --permanent --add-port=${carrier_port}/tcp
+        # ESL (8021) and the engine's call sockets (8084) stay localhost-only:
+        # firewalld drops every port not opened above.
 
-        # Allow RTP (range matches rtp.conf.template rtpend=40000)
+        # Allow RTP (FreeSWITCH rtp-start-port..rtp-end-port)
         firewall-cmd --permanent --add-port=10000-40000/udp
 
         # Reload firewall
@@ -1754,9 +1166,14 @@ configure_firewall() {
         # Allow SIP
         ufw allow 5060/udp
         ufw allow 5060/tcp
-        ufw allow 5061/tcp
+        ufw allow ${carrier_port}/udp
+        ufw allow ${carrier_port}/tcp
 
-        # Allow RTP (range matches rtp.conf.template rtpend=40000)
+        # ESL (8021) and the engine's call sockets (8084) are localhost-only
+        ufw deny 8021/tcp
+        ufw deny 8084/tcp
+
+        # Allow RTP (FreeSWITCH rtp-start-port..rtp-end-port)
         ufw allow 10000:40000/udp
 
         # Reload firewall
@@ -1769,35 +1186,9 @@ configure_firewall() {
 configure_fail2ban() {
     log_step "Configuring Fail2Ban"
 
-    # Asterisk jail
-    cat > /etc/fail2ban/jail.d/asterisk.conf << 'EOF'
-[asterisk]
-enabled = true
-port = 5060,5061
-protocol = udp,tcp
-filter = asterisk
-logpath = /var/log/asterisk/messages
-maxretry = 5
-bantime = 3600
-findtime = 600
-EOF
-
-    # Create Asterisk filter
-    cat > /etc/fail2ban/filter.d/asterisk.conf << 'EOF'
-[INCLUDES]
-before = common.conf
-
-[Definition]
-failregex = NOTICE.* .*: Registration from '.*' failed for '<HOST>:.*' - Wrong password
-            NOTICE.* .*: Registration from '.*' failed for '<HOST>:.*' - No matching peer found
-            NOTICE.* .*: Registration from '.*' failed for '<HOST>:.*' - Username/auth name mismatch
-            NOTICE.* .*: Registration from '.*' failed for '<HOST>:.*' - Device does not match ACL
-            NOTICE.* <HOST> failed to authenticate as '.*'$
-            NOTICE.* .*: No registration for peer '.*' \(from <HOST>\)
-            NOTICE.* .*: Host <HOST> failed MD5 authentication for '.*' (.*)
-            NOTICE.* .*: Failed to authenticate device .*@<HOST>.*
-ignoreregex =
-EOF
+    # FreeSWITCH jail + filter (SIP auth failures; needs log-auth-failures=true
+    # on the Sofia profiles, set in docker/freeswitch/conf/sip_profiles/internal.xml)
+    fs_install_fail2ban "$REPO_ROOT"
 
     # Restart fail2ban
     systemctl restart fail2ban
@@ -2009,6 +1400,12 @@ server {
         proxy_send_timeout 3600s;
     }
 
+    # FreeSWITCH streams listened-to call audio straight to the engine; this
+    # endpoint is never for browsers, so it is not exposed through nginx.
+    location /ws/fs-audio/ {
+        return 403;
+    }
+
     # rSwitch: live-calls WebSocket -> Python engine (FastAPI on :8001)
     location /ws/ {
         proxy_pass http://127.0.0.1:8001;
@@ -2120,16 +1517,22 @@ Username:       ${DB_USER}
 Password:       ${DB_PASS}
 Root Password:  ${DB_PASS}_root
 
-Asterisk
-────────
-AMI User:       rswitch
-AMI Secret:     ${DB_PASS}
-AMI Port:       5038
+FreeSWITCH
+──────────
+Version:        ${FS_VERSION}
+Phone SIP:      ${FS_INTERNAL_IP}:5060
+Carrier SIP:    ${FS_EXTERNAL_IP} (port in ${FS_ENV_FILE})
+ESL:            127.0.0.1:8021 (localhost only)
+ESL Password:   ${FREESWITCH_ESL_PASSWORD}
+XML Secret:     ${FREESWITCH_XML_SECRET}
+Environment:    ${FS_ENV_FILE}
 
 Live-Listen
 ───────────
-LISTEN_TOKEN_SECRET: ${LISTEN_TOKEN_SECRET}
-(Must match the Python engine .env — same value written to both on this box)
+LISTEN_TOKEN_SECRET:  ${LISTEN_TOKEN_SECRET}
+LISTEN_STREAM_SECRET: ${LISTEN_STREAM_SECRET}
+(LISTEN_TOKEN_SECRET must match between Laravel and the Python engine .env —
+the same value is written to both on this box)
 
 Application Paths
 ─────────────────
@@ -2143,13 +1546,13 @@ PHP-FPM:        systemctl status php${PHP_VERSION}-fpm
 Nginx:          systemctl status nginx
 MySQL:          systemctl status mysql
 Redis:          systemctl status redis-server
-Asterisk:       systemctl status asterisk
+FreeSWITCH:     systemctl status freeswitch   (CLI: fs_cli)
 Supervisor:     systemctl status supervisor
 
 Useful Commands
 ───────────────
 View app logs:      tail -f ${INSTALL_DIR}/storage/logs/laravel.log
-View Asterisk logs: tail -f /var/log/asterisk/messages
+View FreeSWITCH log: tail -f /var/log/freeswitch/freeswitch.log
 Restart workers:    supervisorctl restart all
 Clear cache:        cd ${INSTALL_DIR} && php artisan optimize:clear
 
@@ -2259,12 +1662,12 @@ print_completion() {
     case "$SSL_TYPE" in
         letsencrypt)
             echo "    1. SSL is already configured with Let's Encrypt"
-            echo "    2. Start Asterisk: systemctl start asterisk"
+            echo "    2. Check FreeSWITCH: fs_cli -x 'sofia status'"
             echo "    3. Access web interface and configure your trunks/rates"
             ;;
         commercial)
             echo "    1. Install your commercial SSL certificate (see CSR above)"
-            echo "    2. Start Asterisk: systemctl start asterisk"
+            echo "    2. Check FreeSWITCH: fs_cli -x 'sofia status'"
             echo "    3. Access web interface and configure your trunks/rates"
             echo ""
             echo -e "  ${YELLOW}SSL Certificate Files:${NC}"
@@ -2274,7 +1677,7 @@ print_completion() {
             ;;
         skip)
             echo "    1. Configure SSL: certbot --nginx -d ${DOMAIN}"
-            echo "    2. Start Asterisk: systemctl start asterisk"
+            echo "    2. Check FreeSWITCH: fs_cli -x 'sofia status'"
             echo "    3. Access web interface and configure your trunks/rates"
             ;;
     esac
@@ -2504,6 +1907,9 @@ main() {
     print_banner
     check_root
     check_os
+    # FreeSWITCH is built from source on Debian 12 / Ubuntu 22.04 / 24.04 only:
+    # refuse anything else before changing the machine.
+    fs_check_supported_os || exit 3
     gather_configuration
 
     install_system_dependencies
@@ -2513,13 +1919,12 @@ main() {
     install_mysql
     install_redis
     install_nginx
-    install_asterisk
-    configure_odbc
-    configure_asterisk
+    install_freeswitch
     install_application
     install_python_services
     configure_nginx_site
     configure_supervisor
+    start_freeswitch
     configure_firewall
     configure_fail2ban
     configure_monitoring

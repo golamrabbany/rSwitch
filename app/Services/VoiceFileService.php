@@ -26,19 +26,19 @@ class VoiceFileService
         // Extract duration via ffprobe
         $duration = $this->extractDuration($file->getRealPath());
 
-        // Convert to Asterisk-compatible format (8kHz mono 16-bit PCM WAV)
-        $asteriskDir = $this->getAsteriskDir();
+        // Convert to what FreeSWITCH plays (8kHz mono 16-bit PCM WAV)
+        $voiceDir = $this->getVoiceDir();
         $asteriskFilename = "vf_{$uuid}";
-        $asteriskPath = "{$asteriskDir}/{$asteriskFilename}.wav";
+        $asteriskPath = "{$voiceDir}/{$asteriskFilename}.wav";
 
-        $this->convertForAsterisk($file->getRealPath(), $asteriskPath);
+        $this->convertTo8kWav($file->getRealPath(), $asteriskPath);
 
         return VoiceFile::create([
             'user_id' => $user->id,
             'name' => $name,
             'original_filename' => $originalFilename,
             'file_path' => $storagePath,
-            'file_path_asterisk' => $asteriskFilename, // without extension — Asterisk adds it
+            'file_path_asterisk' => $asteriskFilename, // without extension; the engine adds .wav (column name is historical)
             'duration' => $duration,
             'format' => $format,
             'status' => 'pending',
@@ -90,7 +90,7 @@ class VoiceFileService
 
         // Delete old files
         Storage::disk('private')->delete($voiceFile->file_path);
-        $oldAsteriskPath = $this->getAsteriskDir() . '/' . $voiceFile->file_path_asterisk . '.wav';
+        $oldAsteriskPath = $this->getVoiceDir() . '/' . $voiceFile->file_path_asterisk . '.wav';
         if (file_exists($oldAsteriskPath)) {
             @unlink($oldAsteriskPath);
         }
@@ -103,10 +103,10 @@ class VoiceFileService
         // Extract duration
         $duration = $this->extractDuration($file->getRealPath());
 
-        // Convert for Asterisk
+        // Convert to 8 kHz WAV
         $asteriskFilename = "vf_{$uuid}";
-        $asteriskPath = $this->getAsteriskDir() . "/{$asteriskFilename}.wav";
-        $this->convertForAsterisk($file->getRealPath(), $asteriskPath);
+        $asteriskPath = $this->getVoiceDir() . "/{$asteriskFilename}.wav";
+        $this->convertTo8kWav($file->getRealPath(), $asteriskPath);
 
         $voiceFile->update([
             'original_filename' => $originalFilename,
@@ -125,8 +125,8 @@ class VoiceFileService
         // Delete original from storage
         Storage::disk('private')->delete($voiceFile->file_path);
 
-        // Delete Asterisk WAV
-        $asteriskPath = $this->getAsteriskDir() . '/' . $voiceFile->file_path_asterisk . '.wav';
+        // Delete the 8 kHz WAV
+        $asteriskPath = $this->getVoiceDir() . '/' . $voiceFile->file_path_asterisk . '.wav';
         if (file_exists($asteriskPath)) {
             @unlink($asteriskPath);
         }
@@ -162,9 +162,9 @@ class VoiceFileService
     }
 
     /**
-     * Convert audio to Asterisk-compatible format: 8kHz, mono, 16-bit PCM WAV.
+     * Convert audio to what FreeSWITCH plays: 8kHz, mono, 16-bit PCM WAV.
      */
-    private function convertForAsterisk(string $inputPath, string $outputPath): bool
+    private function convertTo8kWav(string $inputPath, string $outputPath): bool
     {
         $dir = dirname($outputPath);
         if (!is_dir($dir)) {
@@ -180,9 +180,9 @@ class VoiceFileService
         exec($cmd, $output, $returnCode);
 
         if ($returnCode === 0 && file_exists($outputPath)) {
-            // Set permissions for Asterisk
-            @chmod($outputPath, 0644);
-            @chown($outputPath, 'asterisk');
+            // The voice dir is www-data:freeswitch with setgid, so the file's
+            // group is freeswitch: group-readable is all FreeSWITCH needs.
+            @chmod($outputPath, 0640);
             return true;
         }
 
@@ -190,10 +190,10 @@ class VoiceFileService
     }
 
     /**
-     * Get the Asterisk voicebroadcast directory.
+     * The voice broadcast directory FreeSWITCH plays from.
      */
-    private function getAsteriskDir(): string
+    private function getVoiceDir(): string
     {
-        return config('services.asterisk.voice_path', '/var/spool/asterisk/voicebroadcast');
+        return config('services.voice.path', '/var/spool/rswitch/voicebroadcast');
     }
 }

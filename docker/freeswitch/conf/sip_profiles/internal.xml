@@ -1,0 +1,62 @@
+<!-- Phones (SIP accounts). Equivalent of PJSIP endpoints with context=from-internal. -->
+<profile name="internal">
+  <aliases/>
+  <gateways/>
+  <domains>
+    <domain name="all" alias="false" parse="false"/>
+  </domains>
+  <settings>
+    <param name="sip-ip" value="$${internal_sip_ip}"/>
+    <param name="rtp-ip" value="$${internal_sip_ip}"/>
+    <param name="sip-port" value="$${internal_sip_port}"/>
+    <param name="context" value="from-internal"/>
+    <param name="dialplan" value="XML"/>
+    <param name="user-agent-string" value="rSwitch 2.01"/>
+
+    <!-- Every call and REGISTER is authenticated against the directory the engine serves.
+         IP-auth accounts are let in by the sip_ips ACL (directory users with a cidr). -->
+    <param name="auth-calls" value="true"/>
+    <param name="apply-inbound-acl" value="sip_ips"/>
+    <param name="auth-all-packets" value="false"/>
+    <param name="challenge-realm" value="auto_from"/>
+    <param name="force-register-domain" value="$${domain}"/>
+    <param name="force-subscription-domain" value="$${domain}"/>
+    <param name="force-register-db-domain" value="$${domain}"/>
+    <param name="accept-blind-reg" value="false"/>
+    <param name="accept-blind-auth" value="false"/>
+    <!-- A REGISTER must be for the account that authenticated it. Without this,
+         one account's password could register as another AOR and take its calls
+         (verified live); Asterisk's PJSIP registrar refused that. -->
+    <param name="inbound-reg-force-matching-username" value="true"/>
+    <!-- Log every failed SIP authentication so fail2ban (jail "freeswitch") can ban the source. -->
+    <param name="log-auth-failures" value="true"/>
+
+    <!-- Profile default only: the directory sets each account's codecs from
+         sip_accounts.codec_allow (absolute_codec_string), as ps_endpoints.allow did. -->
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,G729"/>
+    <param name="outbound-codec-prefs" value="PCMU,PCMA,G729"/>
+    <param name="inbound-codec-negotiation" value="generous"/>
+    <param name="disable-transcoding" value="false"/>
+
+    <!-- NAT handling, the equivalent of force_rport/rewrite_contact/rtp_symmetric. -->
+    <param name="NDLB-force-rport" value="safe"/>
+    <param name="NDLB-received-in-nat-reg-contact" value="true"/>
+    <param name="aggressive-nat-detection" value="true"/>
+    <param name="apply-nat-acl" value="nat.auto"/>
+    <param name="local-network-acl" value="localnet.auto"/>
+    <param name="rtp-autofix-timing" value="true"/>
+
+    <!-- Session timers OFF: they caused 900s drops on RG (memory: timers=no). -->
+    <param name="enable-timer" value="false"/>
+    <param name="rtp-timeout-sec" value="120"/>
+    <param name="rtp-hold-timeout-sec" value="1800"/>
+
+    <param name="manage-presence" value="false"/>
+    <param name="inbound-late-negotiation" value="false"/>
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="rfc2833-pt" value="101"/>
+    <param name="nonce-ttl" value="60"/>
+    <param name="sip-capabilities" value="true"/>
+    <param name="tls" value="false"/>
+  </settings>
+</profile>

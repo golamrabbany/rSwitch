@@ -1,0 +1,13 @@
+<configuration name="acl.conf" description="Network Lists">
+  <!-- Static fallback only. The live lists are served by the engine (POST /freeswitch/xml,
+       key_value=acl.conf); this file is used only if the engine cannot be reached, and
+       then it lets no trunk in. -->
+  <network-lists>
+    <list name="trunks" default="deny"/>
+    <list name="sip_ips" default="deny"/>
+    <list name="esl_clients" default="deny">
+      <node type="allow" cidr="127.0.0.0/8"/>
+      <node type="allow" cidr="172.16.0.0/12"/>
+    </list>
+  </network-lists>
+</configuration>

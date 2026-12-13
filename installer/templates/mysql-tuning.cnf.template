@@ -4,8 +4,8 @@
 
 [mysqld]
 # ── InnoDB Buffer Pool ──
-# Sized to keep call_records hot indexes + ps_endpoints/auths/aors fully in RAM.
-# Installer caps at 32G on shared hosts (where Asterisk also runs); raise on
+# Sized to keep call_records hot indexes + sip_accounts/rates fully in RAM.
+# Installer caps at 32G on shared hosts (where FreeSWITCH also runs); raise on
 # dedicated DB servers if your dataset outgrows this.
 innodb_buffer_pool_size = __BUFFER_POOL_SIZE__
 innodb_buffer_pool_instances = 8
@@ -42,8 +42,8 @@ tmp_table_size = 256M
 max_heap_table_size = 256M
 
 # ── Connection Limits ──
-# Sized for: 1 API (pool 50) + 12 celery workers × pool 50 + 200 Asterisk
-# realtime + 50 admin/UI = ~850 worst case. 800 hard cap with admin headroom.
+# Sized for: 1 API (pool 50) + 12 celery workers × pool 50 + 50 admin/UI
+# (FreeSWITCH holds no DB connections: it asks the engine) = ~650 worst case. 800 hard cap with admin headroom.
 max_connections = 800
 max_connect_errors = 100000
 

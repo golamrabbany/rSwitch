@@ -36,6 +36,9 @@ class CallRecord(Base):
     call_end = Column(DateTime, nullable=True)
     duration = Column(Integer, default=0)
     billsec = Column(Integer, default=0)
+    # Exact talk time from FreeSWITCH (NULL on Asterisk-era rows): trunk cost
+    # rounds it up like the carrier (billing.cost_basis.trunk_billable_seconds).
+    billmsec = Column(Integer, nullable=True)
     billable_duration = Column(Integer, default=0)
     total_cost = Column(Numeric(10, 4), default=0)
     reseller_cost = Column(Numeric(10, 4), default=0)

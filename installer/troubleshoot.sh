@@ -64,12 +64,12 @@ check_services() {
         info "Try: systemctl start redis-server"
     fi
 
-    # Asterisk
-    if systemctl is-active --quiet asterisk; then
-        ok "Asterisk is running"
+    # FreeSWITCH
+    if systemctl is-active --quiet freeswitch; then
+        ok "FreeSWITCH is running"
     else
-        warn "Asterisk is not running"
-        info "Try: systemctl start asterisk"
+        warn "FreeSWITCH is not running"
+        info "Try: systemctl start freeswitch   (then: journalctl -u freeswitch)"
     fi
 
     # Supervisor
@@ -149,39 +149,51 @@ check_redis() {
     fi
 }
 
-check_asterisk() {
-    header "Asterisk Status"
+check_freeswitch() {
+    header "FreeSWITCH Status"
 
-    if ! command -v asterisk &> /dev/null; then
-        fail "Asterisk not installed"
+    if [[ ! -x /usr/local/freeswitch/bin/freeswitch ]]; then
+        fail "FreeSWITCH not installed (/usr/local/freeswitch)"
         return
     fi
 
-    if ! systemctl is-active --quiet asterisk; then
-        warn "Asterisk is not running"
+    if ! systemctl is-active --quiet freeswitch; then
+        warn "FreeSWITCH is not running"
         return
     fi
 
-    # Check PJSIP
-    PJSIP_STATUS=$(asterisk -rx "pjsip show transports" 2>/dev/null || echo "ERROR")
-    if echo "$PJSIP_STATUS" | grep -q "Transport:"; then
-        ok "PJSIP transports loaded"
-    else
-        warn "PJSIP transports may not be configured"
+    if ! fs_cli -x status >/dev/null 2>&1; then
+        fail "fs_cli cannot reach the event socket"
+        info "Check the password in /etc/fs_cli.conf against /etc/default/rswitch-freeswitch"
+        return
     fi
 
-    # Check ODBC
-    ODBC_STATUS=$(asterisk -rx "odbc show" 2>/dev/null || echo "ERROR")
-    if echo "$ODBC_STATUS" | grep -q "Connected"; then
-        ok "ODBC connected to database"
+    # Sofia profiles: internal (phones) and external (carriers)
+    PROFILES=$(fs_cli -x "sofia status" 2>/dev/null | grep -c "RUNNING" || true)
+    if [[ "${PROFILES:-0}" -ge 2 ]]; then
+        ok "Sofia profiles running: $PROFILES"
     else
-        warn "ODBC not connected"
-        info "Check /etc/asterisk/res_odbc.conf and /etc/odbc.ini"
+        fail "Only ${PROFILES:-0} Sofia profile(s) RUNNING (need internal + external)"
+        info "Check FS_INTERNAL_IP / FS_EXTERNAL_IP in /etc/default/rswitch-freeswitch"
     fi
 
-    # Check endpoints
-    ENDPOINT_COUNT=$(asterisk -rx "pjsip show endpoints" 2>/dev/null | grep -c "Endpoint:" || echo "0")
-    info "Registered endpoints: $ENDPOINT_COUNT"
+    # Directory + ACLs come from the engine (mod_xml_curl)
+    if fs_cli -x "module_exists mod_xml_curl" 2>/dev/null | grep -q true; then
+        ok "mod_xml_curl loaded (directory + ACLs from the engine)"
+    else
+        fail "mod_xml_curl not loaded: phones cannot register"
+    fi
+
+    # Carrier gateways written by Laravel
+    GATEWAYS=$(fs_cli -x "sofia status gateway" 2>/dev/null | grep -c "trunk-" || true)
+    info "Trunk gateways loaded: ${GATEWAYS:-0}"
+
+    # Registered phones (the core registrations table goes stale; ask Sofia)
+    REGS=$(fs_cli -x "sofia xmlstatus profile internal reg" 2>/dev/null | grep -c "<registration>" || true)
+    info "Registered SIP contacts: ${REGS:-0}"
+
+    CALLS=$(fs_cli -x "show calls count" 2>/dev/null | awk '/total/ {print $1}')
+    info "Active calls: ${CALLS:-0}"
 }
 
 check_permissions() {
@@ -239,18 +251,11 @@ check_ports() {
         warn "Port 5060 (SIP) is not listening"
     fi
 
-    # Check AGI port
-    if ss -tuln | grep -q ":4573 "; then
-        ok "Port 4573 (AGI) is listening"
+    # FreeSWITCH event socket (localhost only)
+    if ss -tln | grep -q ":8021 "; then
+        ok "Port 8021 (FreeSWITCH ESL) is listening"
     else
-        warn "Port 4573 (AGI) is not listening"
-    fi
-
-    # Check AMI port
-    if ss -tuln | grep -q ":5038 "; then
-        ok "Port 5038 (AMI) is listening"
-    else
-        warn "Port 5038 (AMI) is not listening"
+        warn "Port 8021 (FreeSWITCH ESL) is not listening"
     fi
 }
 
@@ -346,7 +351,7 @@ show_quick_fixes() {
     echo "    cd $INSTALL_DIR && sudo -u www-data php artisan optimize:clear"
     echo ""
     echo "  Restart all services:"
-    echo "    systemctl restart php*-fpm nginx mysql redis-server asterisk supervisor"
+    echo "    systemctl restart php*-fpm nginx mysql redis-server supervisor"\n    echo "  (FreeSWITCH: restarting it drops every call; reload instead: fs_cli -x reloadxml)"
     echo ""
     echo "  Restart queue workers:"
     echo "    supervisorctl restart all"
@@ -354,16 +359,16 @@ show_quick_fixes() {
     echo "  View Laravel logs:"
     echo "    tail -f $INSTALL_DIR/storage/logs/laravel.log"
     echo ""
-    echo "  View Asterisk logs:"
-    echo "    tail -f /var/log/asterisk/messages"
+    echo "  View FreeSWITCH log:"
+    echo "    tail -f /var/log/freeswitch/freeswitch.log"
     echo ""
-    echo "  Test ODBC connection:"
-    echo "    isql -v rswitch"
+    echo "  FreeSWITCH console:"
+    echo "    fs_cli"
     echo ""
 }
 
 check_python_services() {
-    section "Python Billing + Call Control"
+    header "Python Billing + Call Control"
 
     # Check Python API
     HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/api/health 2>/dev/null)
@@ -377,11 +382,11 @@ check_python_services() {
         echo "    Logs:  tail /var/log/rswitch-python-api.err.log"
     fi
 
-    # Check AGI port
-    if ss -tlnp | grep -q ':4573'; then
-        ok "FastAGI server listening on port 4573"
+    # Per-call sockets FreeSWITCH connects to (call routing + billing)
+    if ss -tlnp | grep -q '127.0.0.1:8084'; then
+        ok "Call-control socket listening on 127.0.0.1:8084"
     else
-        fail "FastAGI server NOT listening on port 4573"
+        fail "Call-control socket NOT listening on 127.0.0.1:8084"
         echo "    The Python API must be running for call routing to work"
     fi
 
@@ -411,7 +416,7 @@ main() {
     check_supervisor_processes
     check_database
     check_redis
-    check_asterisk
+    check_freeswitch
     check_python_services
     check_permissions
     check_ports

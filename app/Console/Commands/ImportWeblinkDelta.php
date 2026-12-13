@@ -17,7 +17,7 @@ class ImportWeblinkDelta extends Command
         {--dry-run : Preview without writing}
         {--prune : Phase G — DELETE users not in dump (DESTRUCTIVE)}
         {--prune-confirm : Required alongside --prune}
-        {--no-provision : Skip PJSIP re-provisioning}
+        {--no-provision : Skip SIP re-provisioning}
         {--force : Skip confirmation prompts}';
 
     protected $description = 'Incrementally update users / SIPs / rates from a WebLink SQL dump (insert if missing, update if exists, optional prune).';
@@ -33,7 +33,7 @@ class ImportWeblinkDelta extends Command
     /** sip_accounts.username → ['id' => int, 'user_id' => int] */
     private array $localSipByUsername = [];
 
-    /** sip_account ids that need PJSIP provisioning */
+    /** sip_account ids that need SIP provisioning */
     private array $sipsToProvision = [];
 
     /** dump accounts.id → cleartext password chosen for the user (= first SIP secret) */
@@ -100,7 +100,7 @@ class ImportWeblinkDelta extends Command
             $this->phaseF_upsertSipAccounts($dryRun);
 
             if (!$dryRun && !$this->option('no-provision') && !empty($this->sipsToProvision)) {
-                $this->reloadPjsipOnce();
+                $this->reloadSwitchOnce();
             }
 
             if ($prune) {
@@ -638,8 +638,8 @@ class ImportWeblinkDelta extends Command
         $this->info('Phase F: Upserting SIP accounts (active-only — status=1)...');
 
         // Only sync ACTIVE SIPs from source. Suspended sipusers (status=0)
-        // are deliberately excluded — they accumulate as dead-weight realtime
-        // entries that Asterisk has to maintain, and they don't represent
+        // are deliberately excluded — they accumulate as dead-weight directory
+        // entries the switch has to serve, and they don't represent
         // callable customers.
         $rows = DB::select("SELECT * FROM `{$this->tempDb}`.`sipusers` WHERE type='friend' AND status = 1 ORDER BY id");
 
@@ -708,7 +708,7 @@ class ImportWeblinkDelta extends Command
 
         // Provision changed/new SIPs (skip AMI reload — done once at end)
         if (!$dryRun && !$this->option('no-provision') && !empty($this->sipsToProvision)) {
-            $this->info('  Provisioning ' . count($this->sipsToProvision) . ' SIPs to PJSIP realtime...');
+            $this->info('  Provisioning ' . count($this->sipsToProvision) . ' SIPs to FreeSWITCH...');
             $service = app(SipProvisioningService::class);
             $sips = SipAccount::whereIn('id', array_keys($this->sipsToProvision))->get();
             foreach ($sips as $sip) {
@@ -736,14 +736,14 @@ class ImportWeblinkDelta extends Command
         return [substr($fallback, 0, 80), $num];
     }
 
-    private function reloadPjsipOnce(): void
+    private function reloadSwitchOnce(): void
     {
-        $this->info('Reloading PJSIP (one-shot)...');
+        $this->info('Reloading FreeSWITCH (one-shot)...');
         try {
-            app(SipProvisioningService::class)->reloadPjsip();
-            $this->info('PJSIP reloaded.');
+            app(SipProvisioningService::class)->reloadSwitch();
+            $this->info('FreeSWITCH reloaded.');
         } catch (\Throwable $e) {
-            $this->warn("PJSIP reload failed: {$e->getMessage()} — reload manually on Asterisk.");
+            $this->warn("FreeSWITCH reload failed: {$e->getMessage()} — retry with: fs_cli -x reloadxml");
         }
     }
 
@@ -840,7 +840,7 @@ class ImportWeblinkDelta extends Command
             }
         }
 
-        // Pre-deprovision PJSIP for affected SIPs
+        // Pre-deprovision affected SIPs
         if (!$this->option('no-provision')) {
             $sips = SipAccount::whereIn('user_id', $toPrune)->get();
             $service = app(SipProvisioningService::class);

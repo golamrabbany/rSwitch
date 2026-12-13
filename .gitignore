@@ -34,3 +34,6 @@ cybernest_clients_*.csv
 CDR/
 *.xlsx
 *.tsv
+
+# FreeSWITCH writes self-signed TLS keys here on first start (bind-mounted conf dir).
+/docker/freeswitch/conf/tls/

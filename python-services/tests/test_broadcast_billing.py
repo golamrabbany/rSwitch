@@ -15,7 +15,7 @@ These pure-logic tests lock the two contracts that make the reuse work:
 from datetime import datetime
 from types import SimpleNamespace
 
-from broadcast.formatting import build_broadcast_cdr_params, build_call_file_content
+from broadcast.formatting import build_broadcast_cdr_params
 
 
 def test_broadcast_cdr_is_billable_in_progress():
@@ -70,43 +70,3 @@ def test_broadcast_cdr_uses_supplied_local_time_not_utcnow():
     assert params["call_end"] is start
     # reseller_id may be absent (direct client under super_admin) — still valid
     assert params["reseller_id"] is None
-
-
-def test_call_file_includes_trunk_and_reseller_vars():
-    number = SimpleNamespace(id=3, phone_number="01714101351")
-    broadcast = SimpleNamespace(
-        id=9, type="simple", survey_config=None,
-        caller_id_name="RG", caller_id_number="0960",
-        retry_attempts=0, retry_delay=300, ring_timeout=30,
-        voice_file_path="/var/spool/asterisk/voicebroadcast/1.wav",
-        user_id=42, sip_account_id=7,
-    )
-    content = build_call_file_content(
-        number, broadcast, "PJSIP/8801714101351@trunk-both-4",
-        outgoing_trunk_id=4, reseller_id=5,
-    )
-    # new vars the handler needs to build a dual/trunk-billable CDR
-    assert "Set: RSWITCH_OUTGOING_TRUNK_ID=4" in content
-    assert "Set: RSWITCH_RESELLER_ID=5" in content
-    # existing essentials still present
-    assert "Set: BROADCAST_ID=9" in content
-    assert "Set: BROADCAST_NUMBER_ID=3" in content
-    assert "Set: BROADCAST_CALLEE=01714101351" in content
-    assert "Context: from-broadcast" in content
-
-
-def test_call_file_reseller_var_blank_when_no_reseller():
-    number = SimpleNamespace(id=3, phone_number="01714101351")
-    broadcast = SimpleNamespace(
-        id=9, type="simple", survey_config=None,
-        caller_id_name=None, caller_id_number=None,
-        retry_attempts=0, retry_delay=300, ring_timeout=30,
-        voice_file_path="/x.wav", user_id=42, sip_account_id=7,
-    )
-    # direct client (no reseller) → reseller_id None renders as empty value,
-    # which the handler reads back as "no reseller" (NULL reseller_id).
-    content = build_call_file_content(
-        number, broadcast, "PJSIP/8801714101351@trunk-both-4",
-        outgoing_trunk_id=4, reseller_id=None,
-    )
-    assert "Set: RSWITCH_RESELLER_ID=" in content

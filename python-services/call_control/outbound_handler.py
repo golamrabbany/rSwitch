@@ -24,15 +24,18 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import redis as redis_lib
 from sqlalchemy import text, func
 from sqlalchemy.orm import Session
 
-from call_control.agi_protocol import AgiConnection
+from call_control.connection import CallConnection
+from call_control.dialstring import sip_user, trunk
+from billing.cost_basis import affordable_seconds
 from billing.number_format import (
     normalize_bd_msisdn,
     apply_bd_mnp,
@@ -45,20 +48,35 @@ logger = logging.getLogger(__name__)
 _redis_pool = None
 
 
+def _needs_ip_check(auth_type: str) -> bool:
+    return auth_type in ("ip", "both")
+
+
+def _ip_allowed(src_ip: str, allowed_ips) -> bool:
+    """True when src_ip is one of the comma-separated allowed_ips."""
+    if not src_ip or not allowed_ips:
+        return False
+    return src_ip in {ip.strip() for ip in str(allowed_ips).split(",") if ip.strip()}
+
+
 def _weighted_select(routes):
-    """Select a route using weighted random among same-priority candidates.
+    """Select a route using weighted random among the best candidates.
     Routes are already sorted by prefix length DESC, priority ASC, weight DESC.
-    Pick from routes sharing the best (lowest) priority using weight as probability."""
+    Candidates share the longest matching prefix AND its best (lowest) priority;
+    weight is the probability among them. A shorter prefix never joins the pool:
+    a generic '880' route must not take calls a specific '88017' route covers
+    (it is still a failover candidate, see `remaining` in the handler)."""
     import random
 
     if len(routes) == 1:
         return routes[0]
 
-    # Get the best priority (already sorted)
+    # Longest prefix, then its best priority (already sorted)
+    best_len = len(routes[0].prefix)
     best_priority = routes[0].priority
 
-    # Filter candidates with same priority
-    candidates = [r for r in routes if r.priority == best_priority]
+    candidates = [r for r in routes
+                  if len(r.prefix) == best_len and r.priority == best_priority]
 
     if len(candidates) == 1:
         return candidates[0]
@@ -66,6 +84,85 @@ def _weighted_select(routes):
     # Weighted random selection
     weights = [max(r.weight or 1, 1) for r in candidates]
     return random.choices(candidates, weights=weights, k=1)[0]
+
+
+_DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _seconds_of_day(value) -> Optional[int]:
+    """A MySQL TIME (timedelta), datetime.time or 'HH:MM[:SS]' string -> seconds."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, timedelta):
+        return int(value.total_seconds()) % 86400
+    if isinstance(value, dt_time):
+        return value.hour * 3600 + value.minute * 60 + value.second
+    parts = [int(p) for p in str(value).split(":")]
+    parts += [0] * (3 - len(parts))
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def route_active_at(route, at: datetime) -> bool:
+    """Whether a trunk route's time restrictions allow it at ``at`` (aware).
+
+    Same rules as the admin preview (RouteSelectionService::matchesTimeWindow):
+    evaluated in the route's timezone (UTC when empty or unknown); days_of_week
+    ('mon,tue,...') applies on its own; time_start..time_end is [start, end),
+    and an end before the start is an overnight window. A missing start means
+    midnight, a missing end the end of the day.
+    """
+    zone = timezone.utc
+    if getattr(route, "timezone", None):
+        try:
+            zone = ZoneInfo(route.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning(f"route {getattr(route, 'id', '?')}: unknown timezone "
+                           f"{route.timezone!r}, using UTC")
+    local = at.astimezone(zone)
+
+    days = getattr(route, "days_of_week", None)
+    if days:
+        allowed = {d.strip().lower() for d in str(days).split(",") if d.strip()}
+        if _DAY_NAMES[local.weekday()] not in allowed:
+            return False
+
+    start = _seconds_of_day(getattr(route, "time_start", None))
+    end = _seconds_of_day(getattr(route, "time_end", None))
+    if start is None and end is None:
+        return True
+    start = 0 if start is None else start
+    end = 86400 if end is None else end
+    now = local.hour * 3600 + local.minute * 60 + local.second
+    if start <= end:
+        return start <= now < end
+    return now >= start or now < end
+
+
+def active_routes(routes, at: datetime):
+    """The routes whose time restrictions allow them at ``at``, order kept."""
+    return [r for r in routes if route_active_at(r, at)]
+
+
+def cli_owner_can_pay(owner, rate_row) -> bool:
+    """Whether a random-CLI pool number's owner passes the call's admission rules.
+
+    The owner is the billed party, so it faces the same gates the call will:
+    a rate for the destination (else CLIENT_NO_RATE), and for prepaid owners
+    min_balance_for_calls plus the first billable block (affordable_seconds).
+    Skipping an owner here lets the next pool number be tried instead.
+    """
+    if rate_row is None:
+        return False
+    if owner.billing_type != "prepaid":
+        return True
+    available = Decimal(str(owner.balance or 0)) + Decimal(str(owner.credit_limit or 0))
+    if available < Decimal(str(owner.min_balance_for_calls or 0)):
+        return False
+    per_minute = Decimal(str(rate_row.rate_per_minute or 0))
+    if per_minute <= 0:
+        return True
+    return affordable_seconds(available, per_minute, rate_row.min_duration,
+                              rate_row.billing_increment, rate_row.connection_fee) > 0
 
 
 def _get_redis() -> redis_lib.Redis:
@@ -78,10 +175,25 @@ def _get_redis() -> redis_lib.Redis:
     return redis_lib.Redis(connection_pool=_redis_pool)
 
 
+
+_SIP_USER = re.compile(r"[A-Za-z0-9_.+-]{1,64}")
+
+
+async def callee_registered(conn, extension: str) -> bool:
+    """True if the SIP account `extension` has a live registration on the phone
+    profile. FreeSWITCH's `sofia_contact` replies with the contact, or with
+    error/user_not_registered (Asterisk kept this in ps_contacts)."""
+    if not _SIP_USER.fullmatch(extension or ""):
+        return False
+    from shared.config import get_settings
+    reply = await conn.api(f"sofia_contact internal/{extension}@{get_settings().fs_domain}")
+    reply = (reply or "").strip()
+    return bool(reply) and not reply.startswith("error/")
+
 class OutboundCallHandler:
     """Handles outbound call routing decisions via AGI."""
 
-    async def handle(self, agi: AgiConnection, session: Session) -> None:
+    async def handle(self, agi: CallConnection, session: Session) -> None:
         try:
             await self._process(agi, session)
         except Exception as e:
@@ -94,12 +206,12 @@ class OutboundCallHandler:
         # listener to drop it from the live list so the UI is honest.
         if agi.route_action == "REJECT":
             try:
-                from monitoring.ami_listener import get_ami_listener
-                await get_ami_listener().mark_call_rejected(agi.get_unique_id())
+                from monitoring.fs_monitor import get_monitor
+                await get_monitor().mark_call_rejected(agi.get_unique_id())
             except Exception as e:
                 logger.debug(f"mark_call_rejected failed: {e}")
 
-    async def _reject(self, agi: AgiConnection, session: Session, reason: str, *,
+    async def _reject(self, agi: CallConnection, session: Session, reason: str, *,
                       caller: str = "", callee: str = "", src_ip: str = "",
                       user_agent: str = "", sip_id=None, user_id=None,
                       reseller_id=None) -> None:
@@ -147,7 +259,7 @@ class OutboundCallHandler:
         await agi.set_variable("ROUTE_ACTION", "REJECT")
         await agi.set_variable("ROUTE_REJECT_REASON", reason)
 
-    async def _process(self, agi: AgiConnection, session: Session) -> None:
+    async def _process(self, agi: CallConnection, session: Session) -> None:
         channel = agi.get_channel()
         extension = agi.get_extension()
         caller_id = agi.get_caller_id()
@@ -159,22 +271,20 @@ class OutboundCallHandler:
 
         await agi.verbose(f"rSwitch: Outbound {caller_id} -> {extension} (IP:{src_ip})")
 
-        # 1. Extract SIP account username from PJSIP channel
-        # Format: PJSIP/username-uniqueid
-        match = re.match(r"PJSIP/([^-]+)", channel)
-        if not match:
+        # 1. Which SIP account placed the call (the switch's auth identity:
+        # FreeSWITCH digest user / ACL token, or the PJSIP channel name on Asterisk).
+        username = agi.get_sip_username()
+        if not username:
             await agi.verbose("rSwitch: Cannot extract SIP account from channel")
             await agi.set_variable("ROUTE_ACTION", "REJECT")
             return
-
-        username = match.group(1)
 
         # 2. Look up SIP account and user
         row = session.execute(
             text("""
                 SELECT s.id, s.user_id, s.username, s.caller_id_name, s.caller_id_number,
                        s.random_caller_id, s.max_channels, s.allow_p2p, s.allow_recording,
-                       s.status as sip_status,
+                       s.status as sip_status, s.auth_type, s.allowed_ips,
                        u.id as uid, u.name, u.role, u.parent_id, u.status as user_status,
                        u.billing_type, u.balance, u.credit_limit, u.rate_group_id,
                        u.min_balance_for_calls, u.daily_spend_limit, u.daily_call_limit,
@@ -195,6 +305,17 @@ class OutboundCallHandler:
         if row.sip_status != "active" or row.user_status != "active":
             await agi.verbose(f"rSwitch: Account/user suspended")
             await self._reject(agi, session, "ACCOUNT_SUSPENDED",
+                               caller=caller_id, callee=extension, src_ip=src_ip,
+                               user_agent=user_agent, sip_id=row.id,
+                               user_id=row.uid, reseller_id=row.parent_id)
+            return
+
+        # 2a. Source IP for "ip" and "both" accounts. Asterisk enforced it itself
+        # (identify_by=ip); FreeSWITCH checks "both" by password only, and "ip"
+        # via the sip_ips ACL -- re-checked here as a second layer.
+        if _needs_ip_check(row.auth_type) and not _ip_allowed(src_ip, row.allowed_ips):
+            await agi.verbose(f"rSwitch: {username} called from {src_ip}, not in allowed_ips")
+            await self._reject(agi, session, "IP_NOT_ALLOWED",
                                caller=caller_id, callee=extension, src_ip=src_ip,
                                user_agent=user_agent, sip_id=row.id,
                                user_id=row.uid, reseller_id=row.parent_id)
@@ -239,27 +360,28 @@ class OutboundCallHandler:
             ).fetchall()
 
             chosen = None
+            # Rates are stored in 880 form: look up with the normalized number,
+            # as the client rate gate below does (the raw 017... found no rate,
+            # which silently skipped this check).
+            cand_dest = normalize_bd_msisdn(extension)
             for cand in candidates:
-                # Affordability: prepaid CLI owner must cover at least 1s at the rate.
-                if cand.billing_type == "prepaid":
-                    avail = Decimal(str(cand.balance or 0)) + Decimal(str(cand.credit_limit or 0))
-                    if avail <= Decimal(str(cand.min_balance_for_calls or 0)) or avail <= Decimal("0"):
-                        continue
+                rate_chk = None
+                if cand.rate_group_id:
                     rate_chk = session.execute(
                         text("""
-                            SELECT rate_per_minute FROM rates
+                            SELECT rate_per_minute, min_duration, billing_increment, connection_fee
+                            FROM rates
                             WHERE rate_group_id = :rg AND status = 'active'
                               AND effective_date <= CURDATE()
                               AND (end_date IS NULL OR end_date > CURDATE())
                               AND :dest LIKE CONCAT(prefix, '%')
                             ORDER BY LENGTH(prefix) DESC LIMIT 1
                         """),
-                        {"rg": cand.rate_group_id, "dest": extension},
+                        {"rg": cand.rate_group_id, "dest": cand_dest},
                     ).first()
-                    if rate_chk and Decimal(str(rate_chk.rate_per_minute)) > 0:
-                        rps = Decimal(str(rate_chk.rate_per_minute)) / Decimal("60")
-                        if avail < rps:
-                            continue
+                # The owner is billed: it must pass the call's own admission rules.
+                if not cli_owner_can_pay(cand, rate_chk):
+                    continue
                 chosen = cand
                 break
 
@@ -284,8 +406,8 @@ class OutboundCallHandler:
             bill_sip_id = chosen.sip_id
             random_cli_num = chosen.caller_id_number
             await agi.verbose(f"rSwitch: Random CLI {random_cli_num} billed to user {bill_uid}")
-            # Publish the presented CLI keyed by the Asterisk channel uniqueid so
-            # the AMI live-calls feed can show the random CLI (per policy) instead
+            # Publish the presented CLI keyed by the channel uniqueid so
+            # the live-calls feed can show the random CLI (per policy) instead
             # of the originating device. Short TTL — only needed during the call.
             try:
                 _ast_uid = await agi.get_variable("CHANNEL(uniqueid)")
@@ -406,7 +528,8 @@ class OutboundCallHandler:
         if bill_rate_group_id:
             client_rate_row = session.execute(
                 text("""
-                    SELECT rate_per_minute FROM rates
+                    SELECT rate_per_minute, min_duration, billing_increment, connection_fee
+                    FROM rates
                     WHERE rate_group_id = :rg_id
                     AND status = 'active'
                     AND effective_date <= CURDATE()
@@ -428,16 +551,29 @@ class OutboundCallHandler:
 
         rate_per_minute = Decimal(str(client_rate_row.rate_per_minute))
 
-        # 4c. Credit control: cap call duration for prepaid users by affordable seconds.
+        # 4c. Credit control: a prepaid call may last only as long as the balance
+        # pays for, under the rate's increment policy and connection fee
+        # (billing.cost_basis.affordable_seconds). Not even the first block
+        # affordable -> refused. The old cap was max(60, balance / rate): a zero
+        # balance talked for a free minute.
         if bill_billing_type == "prepaid" and rate_per_minute > 0:
             available_balance = Decimal(str(bill_balance or 0)) + Decimal(str(bill_credit_limit or 0))
-            rate_per_second = rate_per_minute / Decimal("60")
-            if rate_per_second > 0:
-                max_seconds = int(available_balance / rate_per_second)
-                # Cap at 4 hours max, minimum 60 seconds
-                max_seconds = max(60, min(max_seconds, 14400))
-                await agi.set_variable("RSWITCH_MAX_DURATION", str(max_seconds))
-                await agi.verbose(f"rSwitch: Credit control max_duration={max_seconds}s")
+            max_seconds = affordable_seconds(
+                available_balance, rate_per_minute,
+                client_rate_row.min_duration, client_rate_row.billing_increment,
+                client_rate_row.connection_fee,
+            )
+            if max_seconds <= 0:
+                await agi.verbose(
+                    f"rSwitch: balance {available_balance} does not cover the first "
+                    f"billable block at {rate_per_minute}/min — call blocked")
+                await self._reject(agi, session, "NO_BALANCE",
+                                   caller=caller_id, callee=extension, src_ip=src_ip,
+                                   user_agent=user_agent, sip_id=row.id,
+                                   user_id=row.uid, reseller_id=row.parent_id)
+                return
+            await agi.set_variable("RSWITCH_MAX_DURATION", str(max_seconds))
+            await agi.verbose(f"rSwitch: Credit control max_duration={max_seconds}s")
 
         # 5. Check daily limits (against the billed party)
         if bill_daily_call_limit or bill_daily_spend_limit:
@@ -483,11 +619,8 @@ class OutboundCallHandler:
                                    user_id=row.uid, reseller_id=row.parent_id)
                 return
 
-            # Check if callee is registered (has contact in ps_contacts)
-            contact = session.execute(
-                text("SELECT id FROM ps_contacts WHERE endpoint = :ext LIMIT 1"),
-                {"ext": extension},
-            ).first()
+            # Is the callee registered right now? (FreeSWITCH's live contact)
+            contact = await callee_registered(agi, extension)
 
             # Create CDR regardless of registration status
             cdr_uuid = str(uuid.uuid4())
@@ -519,7 +652,7 @@ class OutboundCallHandler:
                 session.commit()
 
                 await agi.set_variable("ROUTE_ACTION", "DIAL_INTERNAL")
-                await agi.set_variable("ROUTE_DIAL_STRING", f"PJSIP/{extension}")
+                await agi.set_variable("ROUTE_DIAL_STRING", sip_user(extension))
                 await agi.set_variable("ROUTE_DIAL_TIMEOUT", "60")
                 await agi.set_variable("ROUTE_CLI_NAME", row.caller_id_name or username)
                 await agi.set_variable("ROUTE_CLI_NUM", row.caller_id_number or caller_id)
@@ -584,6 +717,8 @@ class OutboundCallHandler:
             """),
             {"dest": extension},
         ).fetchall()
+        # Time-restricted routes (office hours, weekdays...) only while allowed.
+        routes = active_routes(routes, datetime.now(timezone.utc))
 
         if not routes:
             # No trunk route — create CDR with FAILED and play wrong_number
@@ -631,8 +766,8 @@ class OutboundCallHandler:
 
         # Pre-flight reachability check: skip trunks whose qualify status is
         # Unreachable so we don't blackhole the call into fake ringback.
-        from monitoring.ami_listener import get_ami_listener
-        ami = get_ami_listener()
+        from monitoring.fs_monitor import get_monitor
+        ami = get_monitor()
 
         def _ep(r) -> str:
             return f"trunk-{r.trunk_direction}-{r.tid}"
@@ -683,7 +818,7 @@ class OutboundCallHandler:
                 )
                 return
 
-        # Drop any unreachable failover candidates so Asterisk's Dial doesn't
+        # Drop any unreachable failover candidates so the bridge doesn't
         # blackhole into them either.
         remaining = [r for r in remaining if ami.is_trunk_available(_ep(r))]
 
@@ -724,7 +859,7 @@ class OutboundCallHandler:
 
         # 9. Build dial string
         trunk_endpoint = f"trunk-{primary.trunk_direction}-{primary.tid}"
-        dial_string = f"PJSIP/{dial_number}@{trunk_endpoint}"
+        dial_string = trunk(dial_number, trunk_endpoint)
 
         # Failover trunk (next best from remaining, excluding primary trunk)
         failover_string = ""
@@ -740,7 +875,7 @@ class OutboundCallHandler:
             if failover.tech_prefix:
                 fo_number = failover.tech_prefix + fo_number
             fo_endpoint = f"trunk-{failover.trunk_direction}-{failover.tid}"
-            failover_string = f"PJSIP/{fo_number}@{fo_endpoint}"
+            failover_string = trunk(fo_number, fo_endpoint)
 
         # 10. Determine CLI
         cli_name = row.caller_id_name or username
@@ -819,6 +954,8 @@ class OutboundCallHandler:
                 "billing_type": row.billing_type,
                 "rate_per_minute": float(rate_per_minute),
                 "channel": channel,
+                # FreeSWITCH UUID: what credit control and reseller blocks hang up by.
+                "uuid": agi.get_unique_id(),
                 "start_time": time.time(),
             }))
         except Exception as e:

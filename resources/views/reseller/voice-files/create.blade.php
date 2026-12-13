@@ -235,7 +235,7 @@
                     <div class="detail-card-body text-xs text-gray-500 space-y-2">
                         <p>Record in a quiet environment for best quality.</p>
                         <p>Speak clearly and at a moderate pace.</p>
-                        <p>Files are auto-converted to Asterisk-compatible format.</p>
+                        <p>Files are auto-converted to 8 kHz WAV for the switch.</p>
                         <p>Template must be approved before use in broadcasts.</p>
                     </div>
                 </div>

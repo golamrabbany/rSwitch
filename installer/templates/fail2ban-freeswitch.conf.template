@@ -1,0 +1,24 @@
+# rSwitch: ban sources of repeated failed SIP authentication (REGISTER or INVITE).
+# Requires log-auth-failures=true on the Sofia profile (docker/freeswitch/conf/sip_profiles/internal.xml).
+#
+# Installed as two files:
+#   /etc/fail2ban/filter.d/freeswitch.conf  -> the [Definition] section
+#   /etc/fail2ban/jail.d/freeswitch.conf    -> the [freeswitch] section
+
+[Definition]
+failregex = \[WARNING\] sofia_reg\.c:\d+ SIP auth failure \((?:REGISTER|INVITE)\) on sofia profile '\S+' for \[.*\] from ip <HOST>$
+ignoreregex =
+
+[freeswitch]
+enabled  = true
+port     = 5060,5080
+protocol = all
+filter   = freeswitch
+logpath  = /var/log/freeswitch/freeswitch.log
+# Debian/Ubuntu's jail.d/defaults-debian.conf sets backend = systemd for EVERY
+# jail; under it fail2ban ignores logpath and this jail would watch nothing while
+# still listed as enabled. Read the file.
+backend  = polling
+maxretry = 5
+findtime = 600
+bantime  = 3600

@@ -30,11 +30,12 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "rswitch-api lost AMI connection to Asterisk"
+          summary: "rswitch-api lost its event-socket connection to FreeSWITCH"
           description: |
-            AMI listener has been disconnected from Asterisk for 1 minute.
-            New calls won't appear in the Active Calls UI; live monitoring
-            is degraded. Check rswitch-api logs and Asterisk AMI auth.
+            The FreeSWITCH event listener (metric name kept from the AMI era)
+            has been disconnected for 1 minute. New calls won't appear in the
+            Active Calls UI; live monitoring is degraded. Check rswitch-api
+            logs and FS_ESL_PASSWORD against /etc/default/rswitch-freeswitch.
 
       - alert: TrunkUnreachable
         expr: rswitch_trunk_available == 0
@@ -49,15 +50,15 @@ groups:
             fail or fall back to a sibling trunk.
 
       - alert: ActiveChannelsApproachingMaxcalls
-        expr: rswitch_active_channels > 1300
+        expr: rswitch_active_channels > 2600
         for: 2m
         labels:
           severity: warning
         annotations:
-          summary: "Asterisk channels {{ $value }} — close to maxcalls=1500"
+          summary: "FreeSWITCH channels {{ $value }} — close to max-sessions=3000"
           description: |
-            Asterisk fail-fast circuit breaker rejects new INVITEs
-            once channel count hits maxcalls=1500. Investigate growth
+            FreeSWITCH rejects new INVITEs once the session count hits
+            max-sessions=3000 (switch.conf.xml). Investigate growth
             trend before it triggers.
 
       - alert: AGILatencyP95High
@@ -80,8 +81,9 @@ groups:
         annotations:
           summary: "AGI {{ $labels.script }} p95 latency above 1s — calls failing"
           description: |
-            AGI p95 > 1s means Asterisk Dial() will start hitting AGI
-            timeouts and rejecting calls. Past the cliff — needs
+            Call-control p95 > 1s (per-call event socket; metric name kept
+            from the AGI era) means callers wait in silence and carriers
+            start timing out. Past the cliff — needs
             immediate investigation.
 
   # ─────────────────────────────────────────────────────────────────────────
@@ -160,4 +162,4 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.host }} 5m load above 80% of CPU count"
-          description: "Sustained high load — Asterisk maxload (30) circuit breaker may engage on the engine."
+          description: "Sustained high load — calls set up slowly and RTP may degrade."

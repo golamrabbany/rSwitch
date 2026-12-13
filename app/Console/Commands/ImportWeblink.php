@@ -207,13 +207,6 @@ class ImportWeblink extends Command
 
         Schema::disableForeignKeyConstraints();
 
-        // PJSIP realtime tables
-        DB::table('ps_endpoint_id_ips')->truncate();
-        DB::table('ps_contacts')->truncate();
-        DB::table('ps_aors')->truncate();
-        DB::table('ps_auths')->truncate();
-        DB::table('ps_endpoints')->truncate();
-
         // Application tables
         DB::table('trunk_routes')->truncate();
         DB::table('trunks')->truncate();
@@ -590,7 +583,7 @@ class ImportWeblink extends Command
 
             $this->counts['sip_accounts']++;
 
-            // Provision to PJSIP realtime tables (skip AMI reload — do once at end)
+            // Provision to FreeSWITCH (skip the reload — done once at the end)
             try {
                 $sipService->provision($sipAccount, skipReload: true);
                 $this->counts['sip_provisioned']++;
@@ -601,13 +594,13 @@ class ImportWeblink extends Command
 
         $this->info("Imported {$this->counts['sip_accounts']} SIP accounts ({$this->counts['sip_provisioned']} provisioned).");
 
-        // Single PJSIP reload at the end (instead of per-account)
-        $this->info('Reloading PJSIP...');
+        // Single FreeSWITCH reload at the end (instead of per-account)
+        $this->info('Reloading FreeSWITCH...');
         try {
-            $sipService->reloadPjsip();
-            $this->info('PJSIP reloaded.');
+            $sipService->reloadSwitch();
+            $this->info('FreeSWITCH reloaded.');
         } catch (\Throwable $e) {
-            $this->warn("PJSIP reload failed: {$e->getMessage()} — reload manually on Asterisk.");
+            $this->warn("FreeSWITCH reload failed: {$e->getMessage()} — retry with: fs_cli -x reloadxml");
         }
     }
 

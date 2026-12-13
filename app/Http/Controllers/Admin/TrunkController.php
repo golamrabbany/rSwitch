@@ -70,9 +70,8 @@ class TrunkController extends Controller
     {
         $trunk->load('routes');
 
-        // Check if trunk is provisioned in PJSIP realtime DB
-        $trunkId = "trunk-{$trunk->direction}-{$trunk->id}";
-        $provisioned = \DB::table('ps_endpoints')->where('id', $trunkId)->exists();
+        // Whether FreeSWITCH has this trunk (active, with a gateway if it dials out)
+        $provisioned = app(\App\Services\TrunkProvisioningService::class)->isProvisioned($trunk);
 
         return view('admin.trunks.show', compact('trunk', 'provisioned'));
     }
@@ -129,7 +128,7 @@ class TrunkController extends Controller
 
         AuditService::logAction('trunk.reprovisioned', $trunk);
 
-        return back()->with('success', 'All trunks re-provisioned and PJSIP reloaded.');
+        return back()->with('success', 'All trunks re-provisioned and FreeSWITCH reloaded.');
     }
 
     protected function validateTrunk(Request $request, ?Trunk $trunk = null): array
@@ -141,6 +140,9 @@ class TrunkController extends Controller
             'direction'         => ['required', Rule::in(['incoming', 'outgoing', 'both'])],
             'host'              => ['required', 'string', 'max:255'],
             'port'              => ['required', 'integer', 'min:1', 'max:65535'],
+            // Domain in the From header of calls out through this trunk (carriers that
+            // whitelist by From domain). Hostname or IP only: it goes into gateway XML.
+            'from_domain'       => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.-]+$/'],
             'transport'         => ['required', Rule::in(['udp', 'tcp', 'tls'])],
             'codec_allow'       => ['required', 'string', 'max:100'],
             'max_channels'      => ['required', 'integer', 'min:1', 'max:9999'],

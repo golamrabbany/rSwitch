@@ -4,7 +4,7 @@
 #
 # Why this exists: journald ships with NO explicit cap and defaults to 10% of the
 # filesystem. On a 98 GB root that is ~9.8 GB of journal nobody accounts for --
-# it simply drifts upward until something else needs the space. Asterisk and
+# it simply drifts upward until something else needs the space. FreeSWITCH and
 # Celery are chatty enough to get there.
 #
 # SystemKeepFree is the important one: it makes journald back off when the disk

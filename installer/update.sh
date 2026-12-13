@@ -162,44 +162,30 @@ update_application() {
     mkdir -p /var/backups/rswitch/cdr
     chown www-data:www-data /var/backups/rswitch/cdr 2>/dev/null || true
 
-    # Update Asterisk configs from templates
-    log_info "Updating Asterisk configuration..."
-    if [[ -d "$INSTALL_DIR/installer/templates/asterisk" ]]; then
-        for tpl in extensions.conf pjsip.conf rtp.conf modules.conf manager.conf; do
-            if [[ -f "$INSTALL_DIR/installer/templates/asterisk/${tpl}.template" ]]; then
-                cp "$INSTALL_DIR/installer/templates/asterisk/${tpl}.template" "/etc/asterisk/${tpl}"
-                chown asterisk:asterisk "/etc/asterisk/${tpl}"
-            fi
-        done
-        # Restore AMI secret (template has placeholder)
-        if [[ -n "$AMI_SECRET" ]]; then
-            sed -i "s/{{AMI_SECRET}}/${AMI_SECRET}/" /etc/asterisk/manager.conf
-        elif grep -q 'AMI_SECRET' "$INSTALL_DIR/.env" 2>/dev/null; then
-            AMI_SECRET=$(grep 'AMI_SECRET' "$INSTALL_DIR/.env" | cut -d= -f2)
-            sed -i "s/{{AMI_SECRET}}/${AMI_SECRET}/" /etc/asterisk/manager.conf
+    # FreeSWITCH: refresh its configuration from docker/freeswitch/conf.
+    # Never restarts FreeSWITCH (that drops every call): XML and ACLs reload live,
+    # trunk gateway files and recordings are left alone.
+    if [[ -f "$INSTALL_DIR/installer/lib/freeswitch.sh" && -x /usr/local/freeswitch/bin/freeswitch ]]; then
+        # shellcheck source=lib/freeswitch.sh
+        source "$INSTALL_DIR/installer/lib/freeswitch.sh"
+        log_info "Updating FreeSWITCH configuration..."
+        fs_setup_dirs
+        fs_install_config "$INSTALL_DIR"
+        fs_install_systemd_unit "$INSTALL_DIR" --no-enable
+        fs_install_fail2ban "$INSTALL_DIR"
+        systemctl reload fail2ban 2>/dev/null || true
+        if fs_cli -x status >/dev/null 2>&1; then
+            fs_cli -x reloadxml >/dev/null
+            fs_cli -x reloadacl >/dev/null
+            fs_cli -x "sofia profile external rescan" >/dev/null
         fi
-        asterisk -rx "dialplan reload" 2>/dev/null || true
-        asterisk -rx "module reload" 2>/dev/null || true
-        # Live call listening needs the AudioSocket modules. A running Asterisk
-        # won't auto-load them from a reload, so load explicitly (idempotent;
-        # "already loaded" is harmless).
-        for m in res_audiosocket.so chan_audiosocket.so app_audiosocket.so; do
-            asterisk -rx "module load ${m}" 2>/dev/null || true
-        done
-        log_success "Asterisk configs updated from templates"
+        log_success "FreeSWITCH configuration updated (XML + ACLs reloaded)"
+        log_warning "Changed Sofia profile parameters apply only after 'fs_cli -x \"sofia profile <internal|external> restart\"', which drops that profile's calls: do it in a quiet window."
+    else
+        log_warning "FreeSWITCH is not installed: run install.sh, or follow docs/freeswitch/rg-cutover-runbook.md on a server being migrated."
     fi
 
-    # Create required directories
-    mkdir -p /var/spool/asterisk/recording
-    mkdir -p /var/spool/asterisk/voicebroadcast
-    mkdir -p /var/spool/asterisk/outgoing
     mkdir -p "$INSTALL_DIR/storage/app/private/voice-files"
-    chown asterisk:asterisk /var/spool/asterisk/recording
-    chown asterisk:asterisk /var/spool/asterisk/voicebroadcast
-    chmod 775 /var/spool/asterisk/voicebroadcast
-    chown asterisk:asterisk /var/spool/asterisk/outgoing
-    chmod 775 /var/spool/asterisk/outgoing
-    usermod -aG asterisk www-data 2>/dev/null || true
     chown www-data:www-data "$INSTALL_DIR/storage/app/private/voice-files"
 
     # Ensure PYTHON_API_URL is in .env (added in v2.x for registration status)
@@ -241,8 +227,8 @@ update_application() {
                 log_success "Granted python_svc INSERT on audit_logs" || true
         fi
 
-        # Ensure the AMI listener can record SIP registrations. Without this the
-        # UPDATE in monitoring/ami_listener.py fails with MySQL 1142 on every
+        # Ensure the engine can record SIP registrations. Without this the
+        # UPDATE in monitoring/fs_monitor.py fails with MySQL 1142 on every
         # registration and last_registered_at/_ip stay NULL forever, so the
         # "is this phone alive" indicator is dead across every portal.
         REG_GRANT_SQL="GRANT UPDATE (last_registered_at, last_registered_ip) ON \`${DB_NAME_U}\`.sip_accounts TO 'python_svc'@'localhost'; FLUSH PRIVILEGES;"
@@ -264,9 +250,9 @@ update_application() {
     fi
 
     # Apply kernel tuning if not already present
-    if [[ ! -f /etc/sysctl.d/99-rswitch-asterisk.conf ]]; then
+    if [[ ! -f /etc/sysctl.d/99-rswitch-voip.conf ]]; then
         log_info "Applying kernel tuning..."
-        cat > /etc/sysctl.d/99-rswitch-asterisk.conf << 'SYSEOF'
+        cat > /etc/sysctl.d/99-rswitch-voip.conf << 'SYSEOF'
 net.core.rmem_max = 26214400
 net.core.wmem_max = 26214400
 net.core.rmem_default = 1048576
@@ -281,57 +267,18 @@ net.ipv4.udp_rmem_min = 8192
 net.ipv4.udp_wmem_min = 8192
 fs.file-max = 262144
 SYSEOF
-        sysctl -p /etc/sysctl.d/99-rswitch-asterisk.conf 2>/dev/null || true
+        sysctl -p /etc/sysctl.d/99-rswitch-voip.conf 2>/dev/null || true
         log_success "Kernel tuning applied"
     fi
 
-    # Update IVR sound files
-    if [[ -d "$INSTALL_DIR/IVR" ]]; then
-        AST_SOUNDS="/usr/share/asterisk/sounds/en"
-        [[ ! -d "$AST_SOUNDS" ]] && AST_SOUNDS="/var/lib/asterisk/sounds/en"
-        mkdir -p "${AST_SOUNDS}/IVR"
-        cp -f "$INSTALL_DIR"/IVR/*.gsm "${AST_SOUNDS}/IVR/" 2>/dev/null
-        chown -R asterisk:asterisk "${AST_SOUNDS}/IVR"
-        log_success "IVR sound files updated"
-    fi
-
-    # Ensure sorcery.conf has PJSIP realtime mappings
-    log_info "Checking Asterisk sorcery configuration..."
-    if ! grep -q "endpoint=realtime,ps_endpoints" /etc/asterisk/sorcery.conf 2>/dev/null; then
-        cat > /etc/asterisk/sorcery.conf << 'SORCERYEOF'
-[res_pjsip]
-endpoint=realtime,ps_endpoints
-auth=realtime,ps_auths
-aor=realtime,ps_aors
-
-[res_pjsip_endpoint_identifier_ip]
-identify=realtime,ps_endpoint_id_ips
-SORCERYEOF
-        chown asterisk:asterisk /etc/asterisk/sorcery.conf
-        log_success "Sorcery configuration updated"
-    fi
-
-    # Remove dangerous rasterisk killer cron/scripts (if present from manual installs)
-    log_info "Cleaning up dangerous Asterisk cron jobs..."
-    if crontab -l 2>/dev/null | grep -q 'pkill.*rasterisk'; then
-        crontab -l 2>/dev/null | grep -v 'pkill.*rasterisk' | crontab -
-        log_warning "Removed dangerous rasterisk killer from crontab (was killing Asterisk)"
-    fi
-    rm -f /usr/local/bin/asterisk-cleanup
-    # Remove stale PID files if Asterisk is not running
-    if ! pgrep -x asterisk > /dev/null 2>&1; then
-        rm -f /var/run/asterisk/asterisk.pid /var/run/asterisk/asterisk.ctl
-    fi
-
-    # Ensure Asterisk is running via systemd
-    log_info "Ensuring Asterisk is running..."
-    systemctl enable asterisk 2>/dev/null || true
-    if ! asterisk -rx 'core show uptime' > /dev/null 2>&1; then
-        rm -f /var/run/asterisk/asterisk.pid /var/run/asterisk/asterisk.ctl
-        systemctl restart asterisk
-        log_success "Asterisk restarted"
-    else
-        asterisk -rx "dialplan reload" 2>/dev/null || true
+    # Ensure FreeSWITCH runs (start only: a restart would drop live calls)
+    if [[ -f /etc/systemd/system/freeswitch.service ]]; then
+        # Only a FreeSWITCH that is meant to run (enabled): before a cutover the
+        # unit is installed but disabled, and starting it would fight Asterisk for 5060.
+        if systemctl is-enabled --quiet freeswitch && ! systemctl is-active --quiet freeswitch; then
+            systemctl start freeswitch
+            log_success "FreeSWITCH started"
+        fi
     fi
 
     # Update Python services

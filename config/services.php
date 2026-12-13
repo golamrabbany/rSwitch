@@ -41,13 +41,6 @@ return [
         'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
     ],
 
-    'ami' => [
-        'host' => env('AMI_HOST', '127.0.0.1'),
-        'port' => (int) env('AMI_PORT', 5038),
-        'username' => env('AMI_USER', 'rswitch'),
-        'secret' => env('AMI_SECRET', ''),
-    ],
-
     'python_api' => [
         'url' => env('PYTHON_API_URL', 'http://127.0.0.1:8001'),
     ],
@@ -56,8 +49,9 @@ return [
         'token_secret' => env('LISTEN_TOKEN_SECRET', ''),
     ],
 
-    'asterisk' => [
-        'voice_path' => env('BROADCAST_VOICE_PATH', '/var/spool/asterisk/voicebroadcast'),
+    // Voice broadcast files (8 kHz WAV): written here, played by FreeSWITCH.
+    'voice' => [
+        'path' => env('BROADCAST_VOICE_PATH', '/var/spool/rswitch/voicebroadcast'),
     ],
 
 ];

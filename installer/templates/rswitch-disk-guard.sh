@@ -35,7 +35,7 @@ log "WARNING: root disk ${used}% used (${avail} free) — reclaiming log space"
 before=$(df --output=avail / | tail -1)
 
 journalctl --vacuum-size=200M >/dev/null 2>&1 && log "  journald vacuumed to 200M"
-logrotate -f /etc/logrotate.d/asterisk >/dev/null 2>&1 && log "  asterisk logs force-rotated"
+logrotate -f /etc/logrotate.d/rswitch >/dev/null 2>&1 && log "  rswitch + freeswitch logs force-rotated"
 logrotate -f /etc/logrotate.conf        >/dev/null 2>&1 && log "  all logrotate configs forced"
 
 # compress anything already rotated but left uncompressed

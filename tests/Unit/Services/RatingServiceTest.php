@@ -117,6 +117,38 @@ class RatingServiceTest extends TestCase
         $this->assertEquals('0.1000', $result['total_cost']);
     }
 
+    /**
+     * Same result as the engine (python billing.rating.calculate_cost, exact
+     * Decimal then rounded to 4 places). The PHP backup rater used to divide by 60
+     * at 10 decimals and then TRUNCATE: 13 s at 0.30/min became 0.0649, not 0.0650
+     * (found on RG, 2 of 16,572 calls on 2026-12-03, both rated by billing:rate-calls).
+     */
+    public function test_calculate_cost_matches_the_engine_not_truncated(): void
+    {
+        $rate = Rate::factory()->make([
+            'rate_per_minute' => '0.300000',
+            'connection_fee' => '0.000000',
+            'min_duration' => 1,
+            'billing_increment' => 1,
+        ]);
+
+        $this->assertEquals('0.0650', $this->service->calculateCost(13, $rate)['total_cost']);
+        $this->assertEquals('1.2200', $this->service->calculateCost(244, $rate)['total_cost']);
+    }
+
+    public function test_calculate_cost_rounds_half_up_at_four_places(): void
+    {
+        // 7 s at 0.10/min = 0.011666... -> 0.0117 (truncation gave 0.0116).
+        $rate = Rate::factory()->make([
+            'rate_per_minute' => '0.100000',
+            'connection_fee' => '0.000000',
+            'min_duration' => 0,
+            'billing_increment' => 1,
+        ]);
+
+        $this->assertEquals('0.0117', $this->service->calculateCost(7, $rate)['total_cost']);
+    }
+
     public function test_calculate_cost_with_billing_increment(): void
     {
         $rate = Rate::factory()->make([
