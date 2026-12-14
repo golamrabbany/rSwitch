@@ -212,7 +212,7 @@
                                                 <option value="USD" {{ $setting->value === 'USD' ? 'selected' : '' }}>USD - US Dollar ($)</option>
                                                 <option value="BDT" {{ $setting->value === 'BDT' ? 'selected' : '' }}>BDT - Bangladeshi Taka (৳)</option>
                                             </select>
-                                        @elseif (in_array($setting->key, ['sip_channel_limit_mode', 'account_channel_limit_mode'], true))
+                                        @elseif (in_array($setting->key, ['sip_channel_limit_mode', 'account_channel_limit_mode', 'trunk_channel_limit_mode'], true))
                                             <select id="setting_{{ $setting->key }}"
                                                     name="settings[{{ $setting->key }}]"
                                                     class="form-input">
