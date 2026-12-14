@@ -88,6 +88,9 @@ async def admit(conn, sip_id: int, username: str, max_channels, mode: str, *,
         return True
 
     resource = str(int(sip_id))
+    # A failed `limit` leaves the previous call's position in limit_usage (e.g. 601
+    # from a full trunk just tried): clear it, so a failure reads as "no count".
+    getattr(conn, "channel_vars", {}).pop("variable_limit_usage", None)
     await conn.exec("limit", f"hash {realm} {resource} -1")
     raw = await conn.get_variable("limit_usage")
     try:

@@ -121,8 +121,8 @@
                             </div>
                             <div class="form-group">
                                 <label for="max_channels" class="form-label">Max Channels</label>
-                                <input type="number" id="max_channels" name="max_channels" value="{{ old('max_channels', $trunk->max_channels) }}" required min="1" max="9999" class="form-input">
-                                <p class="form-hint">Maximum concurrent calls on this trunk</p>
+                                <input type="number" id="max_channels" name="max_channels" value="{{ old('max_channels', $trunk->max_channels) }}" required min="0" max="9999" class="form-input">
+                                <p class="form-hint">Maximum concurrent outgoing calls on this trunk; when full, calls go to the next trunk on the route. 0 = no limit</p>
                                 <x-input-error :messages="$errors->get('max_channels')" class="mt-2" />
                             </div>
 

@@ -445,3 +445,27 @@ def test_transit_trunk_with_room_routes_and_counts():
     assert run(TransitCallHandler()._process(c, session, 9, "8801711", "8801811")) is True
     assert session.inserts == 1
     assert c.vars["rswitch_trunk_slot"] == "4"
+
+
+# --- review fixes ----------------------------------------------------------------
+
+def test_failed_count_never_reuses_an_earlier_count():
+    # limit exec answered -ERR (no new limit_usage), while the channel still holds 601
+    # from the full trunk just tried: that stale number must not refuse this trunk.
+    c = Conn(usage=None)
+    c.channel_vars["variable_limit_usage"] = "601"
+    assert run(channel_limit.admit(c, 7, "trunk 7", 50, "enforce", realm=channel_limit.TRUNK_REALM,
+                                   kind="trunk")) is True
+
+
+def test_outbound_handler_uses_the_picked_trunk_after_reachability():
+    # The trunk step must run after unreachable failovers are dropped and before the
+    # dial string / CDR are built from `primary`, and must rebind primary/remaining.
+    import inspect
+    from call_control import outbound_handler
+    src = inspect.getsource(outbound_handler)
+    reach = src.index("remaining = [r for r in remaining if ami.is_trunk_available(_ep(r))]")
+    step = src.index("channel_limit.apply_trunk_limit(")
+    rebind = src.index("primary, remaining = picked")
+    dial = src.index("trunk_endpoint = f\"trunk-{primary.trunk_direction}-{primary.tid}\"")
+    assert reach < step < rebind < dial

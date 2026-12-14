@@ -145,7 +145,7 @@ class TrunkController extends Controller
             'from_domain'       => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.-]+$/'],
             'transport'         => ['required', Rule::in(['udp', 'tcp', 'tls'])],
             'codec_allow'       => ['required', 'string', 'max:100'],
-            'max_channels'      => ['required', 'integer', 'min:1', 'max:9999'],
+            'max_channels'      => ['required', 'integer', 'min:0', 'max:9999'], // 0 = no limit (engine: trunk_channel_limit_mode)
             'rate_group_id'     => ['nullable', 'exists:rate_groups,id'],
 
             // Authentication
