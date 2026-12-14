@@ -118,7 +118,7 @@
                                                 </div>
                                             </div>
 
-                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: '{{ old('operation', 'credit') }}' }">
+                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: @js(old('operation') === 'debit' ? 'debit' : 'credit') }">
                                                 @csrf
                                                 {{-- Operation Toggle --}}
                                                 <div class="form-group mb-4">

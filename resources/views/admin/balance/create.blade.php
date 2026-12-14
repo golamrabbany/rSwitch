@@ -27,11 +27,11 @@
     <form method="POST" action="{{ route('admin.balance.store') }}" x-data="{
         userOpen: false,
         userSearch: '',
-        userId: '{{ old('user_id') }}',
+        userId: @js((string) old('user_id', '')),
         selectedUser: null,
         users: {{ $users->toJson() }},
-        operation: '{{ old('operation', 'credit') }}',
-        amount: '{{ old('amount') }}',
+        operation: @js(old('operation') === 'debit' ? 'debit' : 'credit'),
+        amount: @js((string) old('amount', '')),
         get filteredUsers() {
             if (!this.userSearch) return this.users;
             const search = this.userSearch.toLowerCase();
