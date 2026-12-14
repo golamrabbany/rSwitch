@@ -56,7 +56,7 @@
                         <div class="grid grid-cols-2 gap-4 items-end">
                             <div>
                                 <label class="form-label">Channels</label>
-                                <input type="number" name="max_channels" x-model="channels" min="1" max="100" placeholder="No change" class="form-input">
+                                <input type="number" name="max_channels" x-model="channels" min="1" max="300" placeholder="No change" class="form-input">
                             </div>
                             <p class="text-xs text-gray-500 pb-2">Leave empty to keep each account's value.</p>
                         </div>

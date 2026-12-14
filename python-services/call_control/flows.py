@@ -100,7 +100,12 @@ async def run_outbound(conn, session) -> None:
 
     action = await _var(conn, "ROUTE_ACTION")
     if action == "REJECT":
-        await _play_reject(conn)
+        if await _var(conn, "ROUTE_REJECT_REASON") == "CHANNEL_LIMIT":
+            # Over the account's channel limit: plain 486 Busy, never answered,
+            # so the dialer just retries later and nothing is billable.
+            await conn.execute("hangup", "USER_BUSY")
+        else:
+            await _play_reject(conn)
         return await finish(conn, session)
 
     cli_num = await _var(conn, "ROUTE_CLI_NUM")

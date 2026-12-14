@@ -155,8 +155,8 @@
 
                             <div class="form-group">
                                 <label for="max_channels" class="form-label">Max Channels</label>
-                                <input type="number" id="max_channels" name="max_channels" value="{{ old('max_channels', $sipAccount->max_channels) }}" required min="1" max="100" class="form-input">
-                                <p class="form-hint">Concurrent call limit (1-100)</p>
+                                <input type="number" id="max_channels" name="max_channels" value="{{ old('max_channels', $sipAccount->max_channels) }}" required min="1" max="300" class="form-input">
+                                <p class="form-hint">Concurrent call limit (1-300)</p>
                                 <x-input-error :messages="$errors->get('max_channels')" class="mt-2" />
                             </div>
                         </div>

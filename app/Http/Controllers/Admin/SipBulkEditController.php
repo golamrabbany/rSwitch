@@ -25,7 +25,7 @@ class SipBulkEditController extends Controller
             'ids' => ['required_if:mode,selected', 'array', 'max:1000'],
             'ids.*' => ['integer'],
             'filters' => ['nullable', 'array'],
-            'max_channels' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'max_channels' => ['nullable', 'integer', 'min:1', 'max:300'],
             'allow_p2p' => ['nullable', 'in:0,1'],
             'allow_recording' => ['nullable', 'in:0,1'],
             'random_caller_id' => ['nullable', 'in:0,1'],

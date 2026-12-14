@@ -212,6 +212,14 @@
                                                 <option value="USD" {{ $setting->value === 'USD' ? 'selected' : '' }}>USD - US Dollar ($)</option>
                                                 <option value="BDT" {{ $setting->value === 'BDT' ? 'selected' : '' }}>BDT - Bangladeshi Taka (৳)</option>
                                             </select>
+                                        @elseif ($setting->key === 'sip_channel_limit_mode')
+                                            <select id="setting_{{ $setting->key }}"
+                                                    name="settings[{{ $setting->key }}]"
+                                                    class="form-input">
+                                                <option value="off" {{ $setting->value === 'off' ? 'selected' : '' }}>Off — no limit</option>
+                                                <option value="log" {{ $setting->value === 'log' ? 'selected' : '' }}>Log only — count, refuse nothing</option>
+                                                <option value="enforce" {{ $setting->value === 'enforce' ? 'selected' : '' }}>Enforce — refuse calls over the limit (486 Busy)</option>
+                                            </select>
                                         @elseif ($setting->key === 'default_billing_type')
                                             <select id="setting_{{ $setting->key }}"
                                                     name="settings[{{ $setting->key }}]"

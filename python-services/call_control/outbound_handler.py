@@ -34,6 +34,7 @@ import redis as redis_lib
 from sqlalchemy import bindparam, text, func
 from sqlalchemy.orm import Session
 
+from call_control import channel_limit
 from call_control.connection import CallConnection
 from call_control.dialstring import sip_user, trunk
 from billing.cost_basis import affordable_seconds
@@ -366,6 +367,16 @@ class OutboundCallHandler:
         if _needs_ip_check(row.auth_type) and not _ip_allowed(src_ip, row.allowed_ips):
             await agi.verbose(f"rSwitch: {username} called from {src_ip}, not in allowed_ips")
             await self._reject(agi, session, "IP_NOT_ALLOWED",
+                               caller=caller_id, callee=extension, src_ip=src_ip,
+                               user_agent=user_agent, sip_id=row.id,
+                               user_id=row.uid, reseller_id=row.parent_id)
+            return
+
+        # 2c. Concurrent call limit of the ORIGINATING SIP account (max_channels).
+        # Counted in FreeSWITCH (mod_hash); see call_control/channel_limit.py.
+        if not await channel_limit.admit(agi, row.id, username, row.max_channels,
+                                         channel_limit.get_mode(session)):
+            await self._reject(agi, session, "CHANNEL_LIMIT",
                                caller=caller_id, callee=extension, src_ip=src_ip,
                                user_agent=user_agent, sip_id=row.id,
                                user_id=row.uid, reseller_id=row.parent_id)

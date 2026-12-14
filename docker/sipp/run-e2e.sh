@@ -352,6 +352,49 @@ IFS=$'\t' read -r disp rx_c <<<"$(latest "disposition, IFNULL(rtp_cust_rx_count,
 check 17 "answered" "ANSWERED" "$disp"
 check 17 "dialer audio received despite private SDP" "1" "$([ "${rx_c:--1}" -gt 0 ] && echo 1 || echo 0)" "rx=$rx_c"
 
+# --- 18. per-SIP channel limit (sip_accounts.max_channels, counted by FreeSWITCH) ---------
+# Enforce: with max_channels=1 a second simultaneous call gets 486 + a FAILED CHANNEL_LIMIT
+# CDR, the first call is untouched and billed, and FreeSWITCH's count returns to 0.
+# Log only: the same second call goes through and the engine logs "would reject".
+limit_mode() { sql "UPDATE system_settings SET value='$1' WHERE \`key\`='sip_channel_limit_mode'"; sleep 16; }  # engine caches 15 s
+SIP_A_ID=$(sql "SELECT id FROM sip_accounts WHERE username='$SIP_A'")
+sql "UPDATE sip_accounts SET max_channels=1 WHERE id=$SIP_A_ID"
+limit_mode enforce
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 8000 &
+FIRST_PID=$!
+sleep 4
+during_usage=$(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_sip $SIP_A_ID" 2>/dev/null | tr -d '\r\n')
+phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+sleep 2
+IFS=$'\t' read -r disp cause bill <<<"$(latest "disposition, hangup_cause, IFNULL(total_cost,0)")"
+check 18 "enforce: FreeSWITCH counts the running call" "1" "$during_usage"
+check 18 "enforce: 2nd call refused" "FAILED" "$disp"
+check 18 "enforce: reason CHANNEL_LIMIT" "CHANNEL_LIMIT" "$cause"
+check 18 "enforce: refused call costs nothing" "1" "$(awk -v b="$bill" 'BEGIN{print (b+0==0)?1:0}')"
+wait "$FIRST_PID"
+FIRST_Q="FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND NOT (hangup_cause <=> 'CHANNEL_LIMIT') ORDER BY id DESC LIMIT 1"
+for _ in $(seq 1 30); do [ "$(sql "SELECT status <> 'in_progress' $FIRST_Q")" = "1" ] && break; sleep 0.5; done
+IFS=$'\t' read -r disp billsec <<<"$(sql "SELECT disposition, billsec FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND NOT (hangup_cause <=> 'CHANNEL_LIMIT') ORDER BY id DESC LIMIT 1")"
+check 18 "enforce: 1st call answered as usual" "ANSWERED" "$disp"
+check 18 "enforce: 1st call billsec 7..9" "1" "$([ "${billsec:-0}" -ge 7 ] && [ "${billsec:-0}" -le 9 ] && echo 1 || echo 0)" "billsec=$billsec"
+for _ in $(seq 1 20); do [ "$(sql "SELECT total_cost > 0 FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND NOT (hangup_cause <=> 'CHANNEL_LIMIT') ORDER BY id DESC LIMIT 1")" = "1" ] && break; sleep 0.5; done
+check 18 "enforce: 1st call rated" "1" "$(sql "SELECT total_cost > 0 FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND NOT (hangup_cause <=> 'CHANNEL_LIMIT') ORDER BY id DESC LIMIT 1")"
+check 18 "enforce: count back to 0 after hangup" "0" "$(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_sip $SIP_A_ID" 2>/dev/null | tr -d '\r\n')"
+
+limit_mode log
+SINCE=$(date +%s)
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 2 -timeout 40s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 6000 &
+FIRST_PID=$!
+sleep 3
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 1000
+wait "$FIRST_PID"
+settle
+check 18 "log only: both calls answered" "2" "$(sql "SELECT COUNT(*) FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 15 SECOND AND disposition='ANSWERED'")"
+check 18 "log only: 'would reject' logged" "1" "$(docker logs --since "$SINCE" rswitch-python-api-1 2>&1 | grep -c "CHANNEL_LIMIT would reject sip=$SIP_A usage=2 max=1")"
+sql "UPDATE sip_accounts SET max_channels=2 WHERE id=$SIP_A_ID"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"
