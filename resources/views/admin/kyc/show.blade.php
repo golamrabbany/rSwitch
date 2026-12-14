@@ -189,6 +189,13 @@
             <div class="kyc-documents-grid">
                 @foreach($kycProfile->documents as $doc)
                     <div class="kyc-document-card">
+                        <a href="{{ route('admin.kyc.document', [$kycProfile, $doc]) }}" target="_blank" rel="noopener" class="block">
+                            @if(\Illuminate\Support\Str::startsWith($doc->mime_type, 'image/'))
+                                <img src="{{ route('admin.kyc.document', [$kycProfile, $doc]) }}" alt="{{ $doc->document_type }}" loading="lazy" style="width:100%;height:auto;border-radius:8px;border:1px solid #e5e7eb;background:#fff;margin-bottom:8px">
+                            @else
+                                <span style="display:inline-block;font-size:12px;color:#6b7280;margin-bottom:6px">Open document</span>
+                            @endif
+                        </a>
                         <div class="kyc-document-icon">
                             @if(Str::startsWith($doc->mime_type, 'image/'))
                                 <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">

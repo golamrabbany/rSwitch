@@ -267,6 +267,11 @@
                     @if($documents->isNotEmpty())
                         <div class="space-y-3 mb-5">
                             @foreach($documents as $doc)
+                                @if(\Illuminate\Support\Str::startsWith($doc->mime_type, 'image/'))
+                                    <a href="{{ route('kyc.document', $doc) }}" target="_blank" rel="noopener" class="block">
+                                        <img src="{{ route('kyc.document', $doc) }}" alt="{{ $doc->document_type }}" loading="lazy" style="width:100%;max-width:420px;height:auto;border-radius:8px;border:1px solid #e5e7eb;background:#fff;margin-bottom:6px">
+                                    </a>
+                                @endif
                                 <div class="flex items-center justify-between p-3 rounded-lg bg-gray-50">
                                     <div class="min-w-0">
                                         <p class="text-sm font-medium text-gray-900">{{ str_replace('_', ' ', ucfirst($doc->document_type)) }}</p>

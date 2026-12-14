@@ -138,6 +138,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin', 'domai
     Route::get('kyc/{kycProfile}', [Admin\KycController::class, 'show'])->name('kyc.show');
     Route::post('kyc/{kycProfile}/approve', [Admin\KycController::class, 'approve'])->name('kyc.approve');
     Route::post('kyc/{kycProfile}/reject', [Admin\KycController::class, 'reject'])->name('kyc.reject');
+    Route::get('kyc/{kycProfile}/document/{document}', [Admin\KycController::class, 'document'])->name('kyc.document');
 
     Route::resource('sip-accounts', Admin\SipAccountController::class);
     Route::post('sip-accounts/{sip_account}/reprovision', [Admin\SipAccountController::class, 'reprovision'])->name('sip-accounts.reprovision');
@@ -470,6 +471,7 @@ Route::middleware(['auth', 'role:reseller,client'])->group(function () {
     Route::get('kyc', [KycSubmissionController::class, 'show'])->name('kyc.show');
     Route::post('kyc', [KycSubmissionController::class, 'store'])->name('kyc.store');
     Route::post('kyc/upload', [KycSubmissionController::class, 'uploadDocument'])->name('kyc.upload');
+    Route::get('kyc/document/{document}', [KycSubmissionController::class, 'document'])->name('kyc.document');
 });
 
 // Payment webhooks (no CSRF, signature/validation verified in controllers)

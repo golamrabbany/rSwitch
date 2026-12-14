@@ -667,6 +667,9 @@
                                 <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                                     @foreach($kyc->documents as $doc)
                                         <a href="{{ route('admin.kyc.show', $kyc) }}" class="block p-3 bg-gray-50 rounded-lg hover:bg-indigo-50 transition-colors text-center group">
+                                            @if(\Illuminate\Support\Str::startsWith($doc->mime_type, 'image/'))
+                                                <img src="{{ route('admin.kyc.document', [$kyc, $doc]) }}" alt="" loading="lazy" style="width:100%;height:70px;object-fit:cover;border-radius:6px;margin-bottom:6px">
+                                            @endif
                                             <svg class="w-8 h-8 text-gray-400 group-hover:text-indigo-500 mx-auto mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                                             <p class="text-xs text-gray-600 group-hover:text-indigo-700 font-medium">{{ ucfirst(str_replace('_', ' ', $doc->document_type)) }}</p>
                                         </a>

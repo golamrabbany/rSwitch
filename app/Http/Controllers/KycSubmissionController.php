@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\KycDocumentResponse;
 use App\Models\KycDocument;
 use App\Models\KycProfile;
 use Illuminate\Http\Request;
@@ -80,5 +81,17 @@ class KycSubmissionController extends Controller
         ]);
 
         return back()->with('success', 'Document uploaded successfully.');
+    }
+
+    public function document(KycDocument $document)
+    {
+        $profile = $document->kycProfile;
+        $owner = $profile?->user;
+        $viewer = auth()->user();
+        $allowed = $owner && ($owner->id === $viewer->id
+            || ($viewer->isReseller() && $owner->parent_id === $viewer->id));
+        abort_unless($allowed, 403);
+
+        return KycDocumentResponse::make($document);
     }
 }

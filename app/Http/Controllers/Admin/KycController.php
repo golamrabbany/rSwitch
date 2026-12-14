@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\KycStatusNotification;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
+use App\Support\KycDocumentResponse;
 use Illuminate\Validation\Rule;
 
 class KycController extends Controller
@@ -96,5 +97,12 @@ class KycController extends Controller
         $user->notify(new KycStatusNotification('rejected', $request->reason));
 
         return back()->with('success', 'KYC rejected for ' . $user->name);
+    }
+
+    public function document(KycProfile $kycProfile, KycDocument $document)
+    {
+        abort_unless($document->kyc_profile_id === $kycProfile->id, 404);
+
+        return KycDocumentResponse::make($document);
     }
 }
