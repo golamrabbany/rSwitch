@@ -319,3 +319,71 @@ def test_move_slot_releases_then_counts():
 def test_trunk_mode_is_its_own_setting():
     assert channel_limit.TRUNK_SETTING == "trunk_channel_limit_mode"
     assert channel_limit.TRUNK_REALM == "rswitch_trunk"
+
+
+# --- the outbound handler's trunk step (apply_trunk_limit) ---------------------
+
+class SlotConn(TrunkConn):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.vars = {}
+
+    async def set_variable(self, name, value):
+        self.vars[name] = str(value)
+
+
+def test_apply_full_primary_moves_to_failover_route():
+    c = SlotConn(usages=[601, 1])
+    primary, second = route(4), route(7)
+    chosen, rest = run(channel_limit.apply_trunk_limit(c, primary, [second], "enforce", sip_id=10, user_id=55))
+    assert chosen is second and rest == []
+    assert c.vars["rswitch_trunk_slot"] == "7"
+
+
+def test_apply_failover_only_with_room():
+    c = SlotConn(usages=[1], room={7: 50, 9: 3})
+    primary, full, ok = route(4), route(7, 50), route(9, 10)
+    chosen, rest = run(channel_limit.apply_trunk_limit(c, primary, [full, ok], "enforce", sip_id=10, user_id=55))
+    assert chosen is primary and rest == [ok]
+
+
+def test_apply_all_full_releases_sip_and_account_slots():
+    c = SlotConn(usages=[601])
+    assert run(channel_limit.apply_trunk_limit(c, route(4), [], "enforce", sip_id=10, user_id=55)) is None
+    assert ("api", "uuid_limit_release uuid-1 hash rswitch_sip 10") in c.calls
+    assert ("api", "uuid_limit_release uuid-1 hash rswitch_acct 55") in c.calls
+    assert "rswitch_trunk_slot" not in c.vars
+
+
+def test_apply_log_mode_keeps_routes_and_counts():
+    c = SlotConn(usages=[700])
+    primary, second = route(4), route(7)
+    chosen, rest = run(channel_limit.apply_trunk_limit(c, primary, [second], "log", sip_id=10, user_id=55))
+    assert chosen is primary and rest == [second]
+    assert c.vars["rswitch_trunk_slot"] == "4"
+
+
+def test_apply_off_changes_nothing():
+    c = SlotConn()
+    primary, second = route(4), route(7)
+    assert run(channel_limit.apply_trunk_limit(c, primary, [second], "off", sip_id=10, user_id=55)) == (primary, [second])
+    assert c.calls == [] and c.vars == {}
+
+
+def test_trunk_channel_limit_reject_is_busy_too():
+    from tests.test_flows import FakeConn
+
+    class Handler:
+        async def handle(self, conn, session):
+            await conn.set_variable("ROUTE_ACTION", "REJECT")
+            await conn.set_variable("ROUTE_REJECT_REASON", "TRUNK_CHANNEL_LIMIT")
+
+    conn = FakeConn()
+    orig = flows._outbound
+    flows._outbound = Handler()
+    try:
+        run(flows.run_outbound(conn, None))
+    finally:
+        flows._outbound = orig
+    assert ("hangup", "USER_BUSY") in conn.executed
+    assert "answer" not in conn.apps()

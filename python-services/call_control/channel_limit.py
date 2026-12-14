@@ -159,3 +159,29 @@ async def move_slot(conn, from_tid: int, to_tid: int) -> None:
         await conn.exec("limit", f"hash {TRUNK_REALM} {int(to_tid)} -1")
     except Exception as e:
         logger.warning(f"channel limit: count on failover trunk {to_tid} failed: {e}")
+
+
+async def apply_trunk_limit(conn, primary, remaining: list, mode: str, *, sip_id, user_id):
+    """The outbound handler's trunk step: (route to dial, failover candidates), or
+    None when every trunk is full (enforce): the call's SIP and account slots are
+    given back then, so a refused call holds nothing.
+
+    The chosen trunk's id goes in the channel variable `rswitch_trunk_slot`, for
+    flows.run_outbound to move the slot on a failover dial. In enforce mode only
+    failover candidates with room are kept.
+    """
+    if mode not in ("log", "enforce"):
+        return primary, remaining
+    chosen = await pick_trunk(conn, [primary] + list(remaining), mode)
+    if chosen is None:
+        await release(conn, REALM, sip_id)
+        await release(conn, ACCOUNT_REALM, user_id)
+        return None
+    routes = [primary] + list(remaining)
+    # Trunks ahead of the chosen one in the order were just found full.
+    full = {r.tid for r in routes[:routes.index(chosen)]} if mode == "enforce" else set()
+    rest = [r for r in routes if r.tid != chosen.tid and r.tid not in full]
+    if mode == "enforce":
+        rest = [r for r in rest if await has_room(conn, r.tid, r.trunk_max_channels)]
+    await conn.set_variable("rswitch_trunk_slot", str(int(chosen.tid)))
+    return chosen, rest

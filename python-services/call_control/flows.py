@@ -21,6 +21,7 @@ from typing import Optional
 
 from sqlalchemy import text
 
+from call_control import channel_limit
 from call_control.broadcast_handler import BroadcastCallHandler
 from call_control.call_end_handler import CallEndHandler
 from call_control.dialstring import trunk_id
@@ -104,7 +105,8 @@ async def run_outbound(conn, session) -> None:
 
     action = await _var(conn, "ROUTE_ACTION")
     if action == "REJECT":
-        if await _var(conn, "ROUTE_REJECT_REASON") in ("CHANNEL_LIMIT", "ACCOUNT_CHANNEL_LIMIT"):
+        if await _var(conn, "ROUTE_REJECT_REASON") in ("CHANNEL_LIMIT", "ACCOUNT_CHANNEL_LIMIT",
+                                                        "TRUNK_CHANNEL_LIMIT"):
             # Over the account's channel limit: plain 486 Busy, never answered,
             # so the dialer just retries later and nothing is billable.
             await conn.execute("hangup", "USER_BUSY")
@@ -135,8 +137,20 @@ async def run_outbound(conn, session) -> None:
     if status not in ("ANSWER", "CANCEL") and failover:
         logger.info(f"{conn.get_unique_id()}: primary trunk failed ({status}), trying failover")
         _cdr_to_failover_trunk(session, await _var(conn, "CDR_UUID"), failover)
+        await _move_trunk_slot(conn, failover)
         await dial(conn, failover, timeout, trunk_leg=True, cli_num=cli_num, cli_name=cli_name)
     await finish(conn, session)
+
+
+async def _move_trunk_slot(conn, failover: str) -> None:
+    """The call counted on its primary trunk (rswitch_trunk_slot, see
+    channel_limit.apply_trunk_limit); it now goes out on the failover trunk."""
+    slot = await _var(conn, "rswitch_trunk_slot")
+    to_tid = trunk_id(failover)
+    if not slot.isdecimal() or to_tid is None or int(slot) == to_tid:
+        return
+    await channel_limit.move_slot(conn, int(slot), to_tid)
+    await conn.set_variable("rswitch_trunk_slot", str(to_tid))
 
 
 def _cdr_to_failover_trunk(session, cdr_uuid: str, failover: str) -> None:

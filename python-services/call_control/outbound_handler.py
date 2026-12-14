@@ -879,6 +879,21 @@ class OutboundCallHandler:
         # blackhole into them either.
         remaining = [r for r in remaining if ami.is_trunk_available(_ep(r))]
 
+        # Concurrent call limit of the TRUNK (trunks.max_channels): a full trunk is
+        # skipped for the next route's trunk; none with room = 486 Busy.
+        picked = await channel_limit.apply_trunk_limit(
+            agi, primary, remaining,
+            channel_limit.get_mode(session, key=channel_limit.TRUNK_SETTING),
+            sip_id=row.id, user_id=row.uid)
+        if picked is None:
+            await self._reject(agi, session, "TRUNK_CHANNEL_LIMIT",
+                               caller=caller_id, callee=extension, src_ip=src_ip,
+                               user_agent=user_agent, sip_id=row.id,
+                               user_id=row.uid, reseller_id=row.parent_id)
+            await agi.verbose(f"rSwitch: every trunk for {extension} is full — busy")
+            return
+        primary, remaining = picked
+
         # 8. Apply dial manipulation
         dial_number = extension
 

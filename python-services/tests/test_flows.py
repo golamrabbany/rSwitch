@@ -58,6 +58,11 @@ class FakeConn:
         self.executed.append(("api", command))
         return "+OK"
 
+    async def exec(self, app, *args):
+        # As esl_protocol.EslConnection.exec for a plain application.
+        await self.execute(app.lower(), ",".join(args))
+        return ""
+
     async def wait_for_hangup(self, timeout=14400):
         self.channel_vars.update(self._hangup_vars)
         return {"Event-Name": "CHANNEL_HANGUP_COMPLETE", **self._hangup_vars}
@@ -190,6 +195,24 @@ async def test_cdr_trunk_unchanged_when_primary_answers(handlers):
     session = FakeSession()
     await flows.run_outbound(FakeConn(["SUCCESS"]), session)
     assert session.trunk_updates() == []
+
+
+async def test_failover_moves_the_trunk_slot(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER, rswitch_trunk_slot="4")
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    ex = conn.executed
+    release = ex.index(("api", "uuid_limit_release a-1 hash rswitch_trunk 4"))
+    count = ex.index(("limit", "hash rswitch_trunk 7 -1"))
+    bridges = [i for i, (app, _) in enumerate(ex) if app == "bridge"]
+    assert bridges[0] < release < count < bridges[1]
+
+
+async def test_failover_without_trunk_slot_moves_nothing(handlers):
+    handlers["outbound"].sets = outbound_route(ROUTE_FAILOVER=FAILOVER)
+    conn = FakeConn(["USER_BUSY", "SUCCESS"])
+    await flows.run_outbound(conn, None)
+    assert not any("rswitch_trunk" in arg for _, arg in conn.executed)
 
 
 async def test_outbound_no_failover_when_answered(handlers):
