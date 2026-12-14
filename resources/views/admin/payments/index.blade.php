@@ -88,6 +88,7 @@
                 @endforeach
             </select>
 
+            <input type="text" name="reference" value="{{ request('reference') }}" class="filter-select font-mono" placeholder="Transaction ID" style="width:11rem">
             <input type="date" name="date_from" value="{{ request('date_from') }}" class="filter-date" placeholder="From">
             <input type="date" name="date_to" value="{{ request('date_to') }}" class="filter-date" placeholder="To">
 
@@ -131,6 +132,9 @@
                                 <span class="txn-date-main">{{ $payment->created_at->format('M d, Y') }}</span>
                                 <span class="txn-date-time">{{ $payment->created_at->format('H:i') }}</span>
                             </div>
+                            @if($payment->paid_at)
+                                <div class="text-xs text-gray-500 mt-0.5" title="When the client paid">Paid {{ $payment->paid_at->format('M d, H:i') }}</div>
+                            @endif
                         </td>
                         <td class="px-3 py-2">
                             <div>
@@ -157,6 +161,13 @@
                             <span class="badge {{ $methodClass }}">
                                 {{ ucfirst(str_replace('_', ' ', $payment->payment_method)) }}
                             </span>
+                            @php $txnSource = $payment->transaction?->source; @endphp
+                            @if($txnSource && $txnSource !== $payment->payment_method)
+                                <div class="text-xs text-gray-500 mt-0.5">{{ ucfirst(str_replace('_', ' ', $txnSource)) }}</div>
+                            @endif
+                            @if($payment->payment_reference)
+                                <div class="text-xs text-gray-700 font-mono mt-0.5" title="Transaction ID">{{ $payment->payment_reference }}</div>
+                            @endif
                         </td>
                         <td class="px-3 py-2">
                             @php

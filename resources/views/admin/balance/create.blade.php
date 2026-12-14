@@ -254,6 +254,8 @@
                                 <x-input-error :messages="$errors->get('source')" class="mt-2" />
                             </div>
 
+                            @include('admin.balance.partials.external-payment-fields', ['class' => 'form-group'])
+
                             <div class="form-group">
                                 <label for="remarks" class="form-label">Remarks</label>
                                 <input type="text" id="remarks" name="remarks" value="{{ old('remarks') }}" class="form-input" placeholder="e.g., TXN-12345, Receipt #789">

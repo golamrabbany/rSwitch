@@ -49,6 +49,20 @@
                                     <input type="radio" value="filter" x-model="mode" class="text-indigo-600">
                                     <span>All matching the current filter ({{ number_format($sipAccounts->total()) }})</span>
                                 </label>
+                                <label class="flex items-center gap-2 text-sm cursor-pointer">
+                                    <input type="radio" value="range" x-model="mode" class="text-indigo-600">
+                                    <span>Range of SIP numbers</span>
+                                </label>
+                            </div>
+                            <div x-show="mode === 'range'" x-cloak class="mt-2">
+                                <div class="grid grid-cols-2 gap-3">
+                                    <input type="text" name="range_from" x-model="rangeFrom" @input.debounce.400ms="countRange()" :disabled="mode !== 'range'"
+                                           inputmode="numeric" maxlength="20" placeholder="From, e.g. 09603100000" class="form-input font-mono">
+                                    <input type="text" name="range_to" x-model="rangeTo" @input.debounce.400ms="countRange()" :disabled="mode !== 'range'"
+                                           inputmode="numeric" maxlength="20" placeholder="To, e.g. 09603101999" class="form-input font-mono">
+                                </div>
+                                <p class="form-hint" :class="rangeError ? 'text-red-600' : ''"
+                                   x-text="rangeError || (rangeCount === null ? 'Both numbers with the same number of digits.' : (rangeCount.toLocaleString() + ' SIP account(s) in this range'))"></p>
                             </div>
                             <p x-show="mode === 'filter'" class="form-hint">{{ $bulkFilters ? 'Filter: ' . collect($bulkFilters)->map(fn ($v, $k) => str_replace('_', ' ', $k) . ' = ' . ($k === 'reseller_id' ? ($resellers->firstWhere('id', $v)?->name ?? $v) : ($k === 'client_id' ? ($selectedClient->name ?? $v) : $v)))->implode(', ') : 'No filter — this is every SIP account you can manage.' }}</p>
                         </div>
@@ -245,17 +259,38 @@ function sipBulkModal() {
         channels: '', t: { allow_p2p: '', allow_recording: '', random_caller_id: '' },
         forward: '', destType: 'route', destination: '',
         accountChannels: '', status: '', codecsOn: '', codecs: [],
+        rangeFrom: '', rangeTo: '', rangeCount: null, rangeError: '', _rangeSeq: 0,
         open(d) {
             Object.assign(this, { ids: d.ids, mode: d.mode, submitting: false, channels: '',
                 t: { allow_p2p: '', allow_recording: '', random_caller_id: '' }, forward: '', destType: 'route', destination: '',
-                accountChannels: '', status: '', codecsOn: '', codecs: @json($bulkCodecs) });
+                accountChannels: '', status: '', codecsOn: '', codecs: @json($bulkCodecs),
+                rangeFrom: '', rangeTo: '', rangeCount: null, rangeError: '' });
             this.show = true;
         },
         toggleCodec(c) {
             const i = this.codecs.indexOf(c);
             if (i > -1) { this.codecs.splice(i, 1); } else { this.codecs.push(c); }
         },
-        get count() { return this.mode === 'filter' ? _sipTotal : this.ids.length; },
+        get count() {
+            if (this.mode === 'range') return this.rangeCount || 0;
+            return this.mode === 'filter' ? _sipTotal : this.ids.length;
+        },
+        countRange() {
+            const f = this.rangeFrom.trim(), t = this.rangeTo.trim();
+            this.rangeCount = null; this.rangeError = '';
+            if (!f || !t) return;
+            if (!/^[0-9]{3,20}$/.test(f) || !/^[0-9]{3,20}$/.test(t)) { this.rangeError = 'Digits only.'; return; }
+            if (f.length !== t.length) { this.rangeError = 'From and To must have the same number of digits.'; return; }
+            if (t < f) { this.rangeError = 'To must not be lower than From.'; return; }
+            const seq = ++this._rangeSeq;
+            fetch(@js(route('admin.sip-accounts.bulk-edit.count')), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': @js(csrf_token()) },
+                body: JSON.stringify({ mode: 'range', range_from: f, range_to: t }),
+            }).then(r => r.ok ? r.json() : Promise.reject(r))
+              .then(d => { if (seq === this._rangeSeq) this.rangeCount = d.count; })
+              .catch(() => { if (seq === this._rangeSeq) this.rangeError = 'Could not count this range.'; });
+        },
         get changed() {
             return this.channels !== '' || Object.values(this.t).some(v => v !== '') || this.forward !== ''
                 || this.accountChannels !== '' || this.status !== '' || this.codecsOn === '1';

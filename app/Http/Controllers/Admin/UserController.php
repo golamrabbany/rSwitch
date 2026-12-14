@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Support\ExternalPayment;
 use App\Models\RateGroup;
 use App\Models\Transaction;
 use App\Models\User;
@@ -11,6 +12,7 @@ use App\Services\AuditService;
 use App\Services\BalanceService;
 use App\Support\UserListFilters;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
@@ -252,7 +254,7 @@ class UserController extends Controller
             'source' => ['required', 'string', 'max:50'],
             'remarks' => ['nullable', 'string', 'max:1000'],
             'adjust_reseller' => ['nullable', 'boolean'],
-        ]);
+        ] + ExternalPayment::rules());
 
         $amount = number_format((float) $validated['amount'], 4, '.', '');
         $source = $validated['source'];
@@ -270,49 +272,61 @@ class UserController extends Controller
 
         try {
             if ($validated['operation'] === 'credit') {
-                $transaction = $balanceService->credit(
-                    user: $user,
-                    amount: $amount,
-                    type: 'topup',
-                    referenceType: 'manual_admin',
-                    description: "Admin topup by " . auth()->user()->name,
-                    createdBy: auth()->id(),
-                    source: $source,
-                    remarks: $remarks,
-                );
-
-                // Also credit parent reseller
-                $resellerTxn = null;
-                if ($reseller) {
-                    $resellerTxn = $balanceService->credit(
-                        user: $reseller,
+                $external = ExternalPayment::fields($validated);
+                // One database transaction: the credit(s) and the payment record
+                // land together or not at all (a failed payment insert used to
+                // leave the balance credited with an error page; a retry then
+                // credited twice).
+                [$transaction, $resellerTxn] = DB::transaction(function () use ($balanceService, $user, $reseller, $amount, $source, $remarks, $external) {
+                    $transaction = $balanceService->credit(
+                        user: $user,
                         amount: $amount,
-                        type: 'client_payment',
+                        type: 'topup',
                         referenceType: 'manual_admin',
-                        description: "Client topup ({$user->name}) by " . auth()->user()->name,
+                        description: "Admin topup by " . auth()->user()->name,
                         createdBy: auth()->id(),
                         source: $source,
                         remarks: $remarks,
                     );
-                }
 
-                Payment::create([
-                    'user_id' => $user->id,
-                    'amount' => $amount,
-                    'currency' => 'USD',
-                    'payment_method' => $source,
-                    'recharged_by' => auth()->id(),
-                    'notes' => $remarks ?: 'Admin manual topup',
-                    'status' => 'completed',
-                    'completed_at' => now(),
-                    'transaction_id' => $transaction->id,
-                    'reseller_transaction_id' => $resellerTxn?->id,
-                ]);
+                    // Also credit parent reseller
+                    $resellerTxn = null;
+                    if ($reseller) {
+                        $resellerTxn = $balanceService->credit(
+                            user: $reseller,
+                            amount: $amount,
+                            type: 'client_payment',
+                            referenceType: 'manual_admin',
+                            description: "Client topup ({$user->name}) by " . auth()->user()->name,
+                            createdBy: auth()->id(),
+                            source: $source,
+                            remarks: $remarks,
+                        );
+                    }
+
+                    Payment::create([
+                        'user_id' => $user->id,
+                        'amount' => $amount,
+                        'currency' => 'USD',
+                        // The column is an ENUM; the exact Source stays on the transaction.
+                        'payment_method' => ExternalPayment::method($source),
+                        'recharged_by' => auth()->id(),
+                        'notes' => $remarks ?: 'Admin manual topup',
+                        'status' => 'completed',
+                        'completed_at' => now(),
+                        'transaction_id' => $transaction->id,
+                        'reseller_transaction_id' => $resellerTxn?->id,
+                    ] + $external);
+
+                    return [$transaction, $resellerTxn];
+                });
 
                 AuditService::logAction('balance.credit', $user, [
                     'amount' => $amount,
                     'source' => $source,
                     'remarks' => $remarks,
+                    'paid_at' => $external['paid_at'],
+                    'payment_reference' => $external['payment_reference'],
                     'transaction_id' => $transaction->id,
                     'reseller_credited' => $reseller ? true : false,
                 ]);

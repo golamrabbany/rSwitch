@@ -52,7 +52,7 @@
             </div>
 
             {{-- Right: Actions --}}
-            <div class="flex items-center gap-3" x-data="{ balanceModalOpen: false }">
+            <div class="flex items-center gap-3" x-data="{ balanceModalOpen: {{ $errors->hasAny(['amount', 'source', 'operation', 'paid_at', 'payment_reference']) ? 'true' : 'false' }} }">
                 @if($isReseller || $isClient)
                     <button type="button" @click="balanceModalOpen = true" class="btn-secondary">
                         <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -118,7 +118,7 @@
                                                 </div>
                                             </div>
 
-                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: 'credit' }">
+                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: '{{ old('operation', 'credit') }}' }">
                                                 @csrf
                                                 {{-- Operation Toggle --}}
                                                 <div class="form-group mb-4">
@@ -150,14 +150,14 @@
                                                     <label for="amount" class="form-label">Amount</label>
                                                     <div class="relative">
                                                         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">{{ currency_symbol() }}</span>
-                                                        <input type="number" id="amount" name="amount" step="0.01" min="0.01" max="999999.99" required class="form-input pl-8 text-lg font-semibold" placeholder="0.00">
+                                                        <input type="number" id="amount" name="amount" value="{{ old('amount') }}" step="0.01" min="0.01" max="999999.99" required class="form-input pl-8 text-lg font-semibold" placeholder="0.00">
                                                     </div>
                                                 </div>
 
                                                 {{-- Source --}}
                                                 <div class="form-group mb-4">
                                                     <label for="source" class="form-label">Source</label>
-                                                    <select id="source" name="source" required class="form-input">
+                                                    <select id="source" name="source" required class="form-input" x-init="$el.value = @js(old('source', ''))">
                                                         <option value="">Select Source</option>
                                                         <optgroup label="Payment Gateways">
                                                             <option value="stripe">Stripe</option>
@@ -196,6 +196,8 @@
                                                         </div>
                                                     </div>
                                                 @endif
+
+                                                @include('admin.balance.partials.external-payment-fields')
 
                                                 {{-- Remarks --}}
                                                 <div class="form-group mb-6">

@@ -15,6 +15,7 @@ class Payment extends Model
         'gateway_transaction_id', 'gateway_response',
         'recharged_by', 'notes', 'status', 'completed_at',
         'transaction_id', 'reseller_transaction_id', 'invoice_id',
+        'paid_at', 'payment_reference',
     ];
 
     protected function casts(): array
@@ -23,6 +24,7 @@ class Payment extends Model
             'amount' => 'decimal:4',
             'gateway_response' => 'array',
             'completed_at' => 'datetime',
+            'paid_at' => 'datetime',
         ];
     }
 

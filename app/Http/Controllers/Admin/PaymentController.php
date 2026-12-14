@@ -14,7 +14,7 @@ class PaymentController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Payment::with('user', 'rechargedBy', 'invoice');
+        $query = Payment::with('user', 'rechargedBy', 'invoice', 'transaction:id,source');
 
         if ($request->filled('user_id')) {
             $query->where('user_id', $request->user_id);
@@ -26,6 +26,10 @@ class PaymentController extends Controller
 
         if ($request->filled('payment_method')) {
             $query->where('payment_method', $request->payment_method);
+        }
+
+        if ($request->filled('reference')) {
+            $query->where('payment_reference', 'like', addcslashes(trim($request->reference), '%_\\') . '%');
         }
 
         if ($request->filled('date_from')) {

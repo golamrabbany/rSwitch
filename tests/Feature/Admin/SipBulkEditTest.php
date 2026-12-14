@@ -278,4 +278,62 @@ class SipBulkEditTest extends TestCase
         $this->assertStringContainsString('name="status"', $html);
         $this->assertStringContainsString('name="codec_allow[]"', $html);
     }
+
+    // --- range of SIP numbers ----------------------------------------------------
+
+    public function test_range_selects_same_length_numbers_between_from_and_to(): void
+    {
+        $in1 = $this->sip(null, ['username' => '09603100000']);
+        $in2 = $this->sip(null, ['username' => '09603100500']);
+        $edge = $this->sip(null, ['username' => '09603101999']);
+        $above = $this->sip(null, ['username' => '09603102000']);
+        $shorter = $this->sip(null, ['username' => '9603100100']);   // 10 digits: not in an 11-digit range
+
+        $this->bulk(['mode' => 'range', 'range_from' => '09603100000', 'range_to' => '09603101999', 'max_channels' => 6])
+            ->assertSessionHas('success', 'Updated 3 SIP account(s).');
+
+        foreach ([$in1, $in2, $edge] as $sip) {
+            $this->assertSame(6, $sip->fresh()->max_channels);
+        }
+        $this->assertSame(2, $above->fresh()->max_channels);
+        $this->assertSame(2, $shorter->fresh()->max_channels);
+    }
+
+    public function test_range_count_preview(): void
+    {
+        $this->sip(null, ['username' => '09603100001']);
+        $this->sip(null, ['username' => '09603100002']);
+        $this->sip(null, ['username' => '09603199999']);
+
+        $this->actingAs($this->super)->postJson(route('admin.sip-accounts.bulk-edit.count'),
+            ['mode' => 'range', 'range_from' => '09603100000', 'range_to' => '09603100009'])
+            ->assertOk()->assertExactJson(['count' => 2]);
+    }
+
+    public function test_range_must_be_same_length_and_in_order(): void
+    {
+        $a = $this->sip(null, ['username' => '09603100001']);
+        $this->bulk(['mode' => 'range', 'range_from' => '09603100000', 'range_to' => '0960310009', 'max_channels' => 6])
+            ->assertSessionHasErrors('range_to');
+        $this->bulk(['mode' => 'range', 'range_from' => '09603100009', 'range_to' => '09603100000', 'max_channels' => 6])
+            ->assertSessionHasErrors('range_to');
+        $this->bulk(['mode' => 'range', 'range_from' => '0960310000x', 'range_to' => '09603100009', 'max_channels' => 6])
+            ->assertSessionHasErrors('range_from');
+        $this->assertSame(2, $a->fresh()->max_channels);
+    }
+
+    public function test_range_stays_in_the_admins_scope(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $admin->assignRole('admin');
+        DB::table('admin_resellers')->insert(['admin_id' => $admin->id, 'reseller_id' => $this->reseller->id, 'created_at' => now(), 'updated_at' => now()]);
+        $outsideClient = User::factory()->create(['role' => 'client', 'parent_id' => User::factory()->reseller()->create()->id]);
+        $mine = $this->sip(null, ['username' => '09603100001']);
+        $foreign = $this->sip($outsideClient, ['username' => '09603100002']);
+
+        $this->bulk(['mode' => 'range', 'range_from' => '09603100000', 'range_to' => '09603100009', 'max_channels' => 7], $admin)
+            ->assertSessionHas('success', 'Updated 1 SIP account(s).');
+        $this->assertSame(7, $mine->fresh()->max_channels);
+        $this->assertSame(2, $foreign->fresh()->max_channels);
+    }
 }

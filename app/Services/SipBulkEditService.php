@@ -39,7 +39,7 @@ class SipBulkEditService
     ];
 
     /**
-     * @param array{mode:string, ids?:array, filters?:array} $selection
+     * @param array{mode:string, ids?:array, filters?:array, range_from?:string, range_to?:string} $selection
      */
     public function selectionQuery(User $actor, array $selection): Builder
     {
@@ -48,6 +48,14 @@ class SipBulkEditService
         if (($selection['mode'] ?? '') === 'filter') {
             $filters = array_intersect_key($selection['filters'] ?? [], array_flip(SipAccountListFilters::KEYS));
             SipAccountListFilters::apply($q, $filters, $actor);
+        } elseif (($selection['mode'] ?? '') === 'range') {
+            // From/to SIP numbers of the same length (validated by the controller):
+            // same-length digit strings compare in numeric order, leading 0 kept.
+            SipAccountListFilters::apply($q, [], $actor); // scope only
+            $from = (string) ($selection['range_from'] ?? '');
+            $to = (string) ($selection['range_to'] ?? '');
+            $q->whereRaw('CHAR_LENGTH(username) = ?', [strlen($from)])
+                ->whereBetween('username', [$from, $to]);
         } else {
             SipAccountListFilters::apply($q, [], $actor); // scope only
             $ids = array_values(array_filter(array_map('intval', (array) ($selection['ids'] ?? []))));

@@ -23,11 +23,7 @@ class SipBulkEditController extends Controller
 
     public function store(Request $request)
     {
-        $v = $request->validate([
-            'mode' => ['required', 'in:selected,filter'],
-            'ids' => ['required_if:mode,selected', 'array', 'max:1000'],
-            'ids.*' => ['integer'],
-            'filters' => ['nullable', 'array'],
+        $v = $request->validate(self::selectionRules() + [
             'max_channels' => ['nullable', 'integer', 'min:1', 'max:300'],
             'allow_p2p' => ['nullable', 'in:0,1'],
             'allow_recording' => ['nullable', 'in:0,1'],
@@ -94,9 +90,7 @@ class SipBulkEditController extends Controller
             return back()->with('error', 'Nothing changed: pick at least one setting.');
         }
 
-        $result = $this->service->apply($actor, [
-            'mode' => $v['mode'], 'ids' => $v['ids'] ?? [], 'filters' => $v['filters'] ?? [],
-        ], $changes, $accountChannels);
+        $result = $this->service->apply($actor, self::selection($v), $changes, $accountChannels);
 
         $parts = [];
         if ($changes) {
@@ -110,6 +104,45 @@ class SipBulkEditController extends Controller
         }
 
         return back()->with('success', implode(', ', $parts) . '.');
+    }
+
+    /** How many SIP accounts a selection covers (the modal's range preview). */
+    public function count(Request $request)
+    {
+        $v = $request->validate(self::selectionRules());
+
+        return response()->json(['count' => $this->service->selectionQuery($request->user(), self::selection($v))->count()]);
+    }
+
+    private static function selectionRules(): array
+    {
+        return [
+            'mode' => ['required', 'in:selected,filter,range'],
+            'ids' => ['required_if:mode,selected', 'array', 'max:1000'],
+            'ids.*' => ['integer'],
+            'filters' => ['nullable', 'array'],
+            'range_from' => ['required_if:mode,range', 'nullable', 'regex:/^[0-9]{3,20}$/'],
+            'range_to' => ['required_if:mode,range', 'nullable', 'regex:/^[0-9]{3,20}$/',
+                function ($attr, $value, $fail) {
+                    $from = (string) request('range_from');
+                    if (request('mode') !== 'range' || $value === null || $from === '') {
+                        return;
+                    }
+                    if (strlen($value) !== strlen($from)) {
+                        $fail('From and To must have the same number of digits.');
+                    } elseif (strcmp($value, $from) < 0) {
+                        $fail('To must not be lower than From.');
+                    }
+                }],
+        ];
+    }
+
+    private static function selection(array $v): array
+    {
+        return [
+            'mode' => $v['mode'], 'ids' => $v['ids'] ?? [], 'filters' => $v['filters'] ?? [],
+            'range_from' => $v['range_from'] ?? null, 'range_to' => $v['range_to'] ?? null,
+        ];
     }
 
     /** @return list<string> codecs an account may use (same list as the edit form) */
