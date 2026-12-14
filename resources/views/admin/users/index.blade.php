@@ -25,6 +25,12 @@
             <p class="page-subtitle">{{ $pageSubtitle }}</p>
         </div>
         <div class="page-actions">
+            @if($roleFilter === 'client')
+                <button type="button" onclick="window.dispatchEvent(new CustomEvent('open-move'))" class="btn-secondary mr-2 inline-flex items-center">
+                    <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+                    Move to Reseller
+                </button>
+            @endif
             <a href="{{ route('admin.users.create', $roleFilter ? ['role' => $roleFilter] : []) }}" class="btn-action-primary-admin">
                 <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
@@ -197,7 +203,8 @@
     {{-- Section 3: Table --}}
     @if($users->total() > 0)
     @endif
-    <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+    <div class="bg-white rounded-xl border border-gray-200 overflow-hidden"
+         @if($roleFilter === 'client') x-data="clientSelect()" @open-move.window="openMove()" @endif>
         {{-- Summary Bar --}}
         @if($users->total() > 0)
             <div class="px-4 py-2 bg-gray-50 border-b border-gray-200">
@@ -208,10 +215,29 @@
             </div>
         @endif
 
+        @if($roleFilter === 'client' && $users->total() > 0)
+            <div x-show="ids.length > 0 || allMatching" x-cloak class="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex flex-wrap items-center gap-3 text-sm">
+                <span class="font-medium text-indigo-800"
+                      x-text="allMatching ? 'All {{ number_format($users->total()) }} clients matching this filter are selected' : ids.length + ' selected on this page'"></span>
+                @if($users->total() > $users->count())
+                    <button type="button" x-show="!allMatching && pageAll" @click="allMatching = true" class="text-indigo-600 hover:text-indigo-800 underline">
+                        Select all {{ number_format($users->total()) }} matching this filter
+                    </button>
+                @endif
+                <button type="button" @click="clear()" class="text-gray-500 hover:text-gray-700">Clear</button>
+                <button type="button" @click="openMove()" class="ml-auto inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">
+                    Move to Reseller
+                </button>
+            </div>
+        @endif
+
         {{-- Table --}}
         <table class="w-full text-sm">
             <thead>
                 <tr class="border-b border-gray-200">
+                    @if($roleFilter === 'client')
+                        <th class="pl-3 py-2 w-6"><input type="checkbox" class="rounded border-gray-300 text-indigo-600" title="Select all on this page" :checked="pageAll" @change="togglePage($event.target.checked)"></th>
+                    @endif
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider" width="40">SL</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Account</th>
                     @if($roleFilter === 'reseller')
@@ -236,6 +262,9 @@
             <tbody>
                 @forelse ($users as $user)
                     <tr class="{{ $loop->even ? 'bg-gray-50/50' : 'bg-white' }} hover:bg-indigo-50/50 transition-all border-b border-gray-100 group">
+                        @if($roleFilter === 'client')
+                            <td class="pl-3 py-2 w-6"><input type="checkbox" class="rounded border-gray-300 text-indigo-600" value="{{ $user->id }}" x-model.number="ids" @change="allMatching = false"></td>
+                        @endif
                         <td class="px-3 py-2 text-gray-400 tabular-nums text-center">{{ $users->firstItem() + $loop->index }}</td>
                         <td class="px-3 py-2">
                             <a href="{{ route('admin.users.show', $user) }}" class="block">
@@ -360,7 +389,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="{{ $roleFilter === 'client' ? 9 : ($roleFilter === 'reseller' ? 9 : 8) }}" class="px-4 py-12 text-center">
+                        <td colspan="{{ $roleFilter === 'client' ? 10 : ($roleFilter === 'reseller' ? 9 : 8) }}" class="px-4 py-12 text-center">
                             <svg class="w-10 h-10 text-gray-300 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/>
                             </svg>
@@ -493,6 +522,10 @@
             </div>
         </div>
     </div>
+
+    @if($roleFilter === 'client')
+        @include('admin.users.partials.move-modal')
+    @endif
 
     {{-- KYC Modal --}}
     @if($roleFilter === 'client')

@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
+use App\Support\UserListFilters;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
@@ -36,39 +37,7 @@ class UserController extends Controller
         // Don't show super_admin or admin users in this list (they're managed in Admin Management)
         $query->whereNotIn('role', ['super_admin', 'admin']);
 
-        if ($request->filled('role')) {
-            $query->where('role', $request->role);
-        }
-
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
-        }
-
-        if ($request->filled('parent_id')) {
-            $query->where('parent_id', $request->parent_id);
-        }
-
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('company_name', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%");
-            });
-        }
-
-        if ($request->filled('billing_type')) {
-            $query->where('billing_type', $request->billing_type);
-        }
-
-        if ($request->filled('rate_group_id')) {
-            $query->where('rate_group_id', $request->rate_group_id);
-        }
-
-        if ($request->filled('kyc_status')) {
-            $query->where('kyc_status', $request->kyc_status);
-        }
+        UserListFilters::apply($query, $request->only(UserListFilters::KEYS));
 
         $users = $query->orderBy('name', 'asc')->paginate(20);
 

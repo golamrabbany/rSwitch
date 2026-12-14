@@ -127,6 +127,9 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin', 'domai
     Route::get('profile', [Admin\ProfileController::class, 'index'])->name('profile');
     Route::put('profile/password', [Admin\ProfileController::class, 'updatePassword'])->name('profile.password');
 
+    Route::get('users-move/rate-groups', [Admin\ClientMoveController::class, 'rateGroups'])->name('users.move.rate-groups');
+    Route::post('users-move/preview', [Admin\ClientMoveController::class, 'preview'])->name('users.move.preview');
+    Route::post('users-move', [Admin\ClientMoveController::class, 'store'])->name('users.move');
     Route::resource('users', Admin\UserController::class);
     Route::post('users/{user}/toggle-status', [Admin\UserController::class, 'toggleStatus'])->name('users.toggle-status');
     Route::post('users/{user}/adjust-balance', [Admin\UserController::class, 'adjustBalance'])->name('users.adjust-balance');
