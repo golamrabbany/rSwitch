@@ -227,3 +227,95 @@ def test_account_channel_limit_reject_is_busy_too():
         flows._outbound = orig
     assert ("hangup", "USER_BUSY") in conn.executed
     assert "answer" not in conn.apps()
+
+
+# --- trunk limit: trunks.max_channels, outgoing calls per trunk ---------------
+
+from types import SimpleNamespace
+
+
+class TrunkConn(Conn):
+    """`limit` answers the next position from `usages`; `limit_usage` api answers `room`."""
+
+    def __init__(self, usages=(), room=None):
+        super().__init__(usage=None)
+        self.usages = list(usages)
+        self.room = room or {}
+
+    async def exec(self, app, *args):
+        self.calls.append((app, ",".join(args)))
+        if app == "limit":
+            self.channel_vars["variable_limit_usage"] = str(self.usages.pop(0))
+        return ""
+
+    async def api(self, cmd):
+        self.calls.append(("api", cmd))
+        if cmd.startswith("limit_usage "):
+            return str(self.room.get(int(cmd.split()[-1]), "-ERR"))
+        return "+OK"
+
+
+def route(tid, max_channels=600):
+    return SimpleNamespace(tid=tid, trunk_max_channels=max_channels)
+
+
+def test_pick_trunk_first_with_room():
+    c = TrunkConn(usages=[3])
+    primary = route(4)
+    assert run(channel_limit.pick_trunk(c, [primary, route(7)], "enforce")) is primary
+    assert c.calls == [("limit", "hash rswitch_trunk 4 -1")]
+
+
+def test_pick_trunk_full_primary_falls_to_next_and_releases():
+    c = TrunkConn(usages=[601, 1])
+    second = route(7)
+    assert run(channel_limit.pick_trunk(c, [route(4), second], "enforce")) is second
+    assert ("api", "uuid_limit_release uuid-1 hash rswitch_trunk 4") in c.calls
+    assert ("limit", "hash rswitch_trunk 7 -1") in c.calls
+
+
+def test_pick_trunk_none_with_room_returns_none():
+    c = TrunkConn(usages=[601, 51])
+    assert run(channel_limit.pick_trunk(c, [route(4), route(7, 50)], "enforce")) is None
+    assert ("api", "uuid_limit_release uuid-1 hash rswitch_trunk 7") in c.calls
+
+
+def test_pick_trunk_log_mode_keeps_primary(caplog):
+    c = TrunkConn(usages=[700])
+    primary = route(4)
+    with caplog.at_level("WARNING"):
+        assert run(channel_limit.pick_trunk(c, [primary], "log")) is primary
+    assert "TRUNK_CHANNEL_LIMIT would reject trunk=trunk 4 usage=700 max=600" in caplog.text
+
+
+def test_pick_trunk_same_tid_counted_once():
+    c = TrunkConn(usages=[601])
+    assert run(channel_limit.pick_trunk(c, [route(4), route(4)], "enforce")) is None
+    assert [x for x in c.calls if x[0] == "limit"] == [("limit", "hash rswitch_trunk 4 -1")]
+
+
+def test_pick_trunk_off_does_not_count():
+    c = TrunkConn()
+    primary = route(4)
+    assert run(channel_limit.pick_trunk(c, [primary], "off")) is primary
+    assert c.calls == []
+
+
+@pytest.mark.parametrize("usage,max_channels,expected", [
+    (599, 600, True), (600, 600, False), ("-ERR", 600, True), (5, None, True), (5, 0, True),
+])
+def test_has_room(usage, max_channels, expected):
+    c = TrunkConn(room={4: usage})
+    assert run(channel_limit.has_room(c, 4, max_channels)) is expected
+
+
+def test_move_slot_releases_then_counts():
+    c = TrunkConn(usages=[1])
+    run(channel_limit.move_slot(c, 4, 7))
+    assert c.calls == [("api", "uuid_limit_release uuid-1 hash rswitch_trunk 4"),
+                       ("limit", "hash rswitch_trunk 7 -1")]
+
+
+def test_trunk_mode_is_its_own_setting():
+    assert channel_limit.TRUNK_SETTING == "trunk_channel_limit_mode"
+    assert channel_limit.TRUNK_REALM == "rswitch_trunk"

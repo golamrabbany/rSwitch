@@ -13,6 +13,11 @@ The engine then decides, by the System Setting `sip_channel_limit_mode`:
   log      count; log "would reject" when over the limit, but let the call through
   enforce  count; refuse the call when its position is over max_channels
 
+The trunk limit (trunks.max_channels, realm rswitch_trunk keyed by trunk id,
+setting `trunk_channel_limit_mode`) counts outgoing calls per trunk: a full trunk
+is skipped for the next trunk on the route (pick_trunk); a failover dial moves the
+call's slot to the failover trunk (move_slot).
+
 The client-account limit works the same way in its own realm (rswitch_acct,
 keyed by the user id of the account that owns the calling SIP account), under
 its own setting `account_channel_limit_mode`.
@@ -32,9 +37,12 @@ REALM = "rswitch_sip"
 ACCOUNT_REALM = "rswitch_acct"
 SETTING = "sip_channel_limit_mode"
 ACCOUNT_SETTING = "account_channel_limit_mode"
+TRUNK_REALM = "rswitch_trunk"
+TRUNK_SETTING = "trunk_channel_limit_mode"
 MODES = ("off", "log", "enforce")
 _CACHE_SECONDS = 15.0
-_caches: dict = {SETTING: {"mode": None, "at": 0.0}, ACCOUNT_SETTING: {"mode": None, "at": 0.0}}
+_caches: dict = {SETTING: {"mode": None, "at": 0.0}, ACCOUNT_SETTING: {"mode": None, "at": 0.0},
+                 TRUNK_SETTING: {"mode": None, "at": 0.0}}
 _cache = _caches[SETTING]  # the SIP limit's entry (kept under its old name)
 
 
@@ -95,7 +103,7 @@ async def admit(conn, sip_id: int, username: str, max_channels, mode: str, *,
     if limit <= 0 or usage <= limit:
         return True
 
-    tag = "CHANNEL_LIMIT" if kind == "sip" else "ACCOUNT_CHANNEL_LIMIT"
+    tag = {"sip": "CHANNEL_LIMIT", "trunk": "TRUNK_CHANNEL_LIMIT"}.get(kind, "ACCOUNT_CHANNEL_LIMIT")
     if mode == "log":
         logger.warning(f"{tag} would reject {kind}={username} usage={usage} max={limit}")
         return True
@@ -103,3 +111,51 @@ async def admit(conn, sip_id: int, username: str, max_channels, mode: str, *,
     logger.warning(f"{tag} reject {kind}={username} usage={usage} max={limit}")
     await conn.api(f"uuid_limit_release {conn.get_unique_id()} hash {realm} {resource}")
     return False
+
+
+async def pick_trunk(conn, candidates: list, mode: str):
+    """The first route (in preference order) whose trunk has room, its slot kept.
+
+    `candidates` are route rows with `tid` and `trunk_max_channels`. A trunk on
+    several routes is counted once. None = every trunk is full (enforce only):
+    no slot is held then. Off: the first route, nothing counted.
+    """
+    if not candidates:
+        return None
+    if mode not in ("log", "enforce"):
+        return candidates[0]
+    seen = set()
+    for r in candidates:
+        if r.tid in seen:
+            continue
+        seen.add(r.tid)
+        if await admit(conn, r.tid, f"trunk {r.tid}", r.trunk_max_channels, mode,
+                       realm=TRUNK_REALM, kind="trunk"):
+            return r
+    return None
+
+
+async def has_room(conn, tid: int, max_channels) -> bool:
+    """Whether a trunk can take one more call now (failover candidates).
+    No limit, or no readable count from FreeSWITCH = room."""
+    try:
+        limit = int(max_channels or 0)
+    except (TypeError, ValueError):
+        limit = 0
+    if limit <= 0:
+        return True
+    try:
+        usage = int(str(await conn.api(f"limit_usage hash {TRUNK_REALM} {int(tid)}")).strip())
+    except Exception:
+        return True
+    return usage < limit
+
+
+async def move_slot(conn, from_tid: int, to_tid: int) -> None:
+    """A failover dial: give the primary trunk's slot back, count the failover trunk.
+    Count only: the call already passed admission, so this never refuses it."""
+    await release(conn, TRUNK_REALM, from_tid)
+    try:
+        await conn.exec("limit", f"hash {TRUNK_REALM} {int(to_tid)} -1")
+    except Exception as e:
+        logger.warning(f"channel limit: count on failover trunk {to_tid} failed: {e}")
