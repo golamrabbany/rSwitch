@@ -97,7 +97,8 @@ class Session:
 
 @pytest.fixture(autouse=True)
 def fresh_cache():
-    channel_limit._cache.update(mode=None, at=0.0)
+    for c in channel_limit._caches.values():
+        c.update(mode=None, at=0.0)
 
 
 def test_mode_read_and_cached_for_15s():
@@ -146,3 +147,83 @@ def test_channel_limit_reject_is_busy_not_answered():
     assert ("hangup", "USER_BUSY") in conn.executed
     assert "answer" not in conn.apps()
     assert "playback" not in conn.apps()
+
+
+# --- account limit: all SIP accounts of one client together (users.max_channels) ----
+
+def test_account_limit_counts_in_its_own_realm():
+    c = Conn(usage=4)
+    assert run(channel_limit.admit(c, 55, "client 55", 10, "enforce", realm=channel_limit.ACCOUNT_REALM,
+                                   kind="account")) is True
+    assert c.calls == [("limit", "hash rswitch_acct 55 -1")]
+
+
+def test_account_limit_enforce_refuses_and_releases(caplog):
+    c = Conn(usage=11)
+    with caplog.at_level("WARNING"):
+        assert run(channel_limit.admit(c, 55, "55", 10, "enforce", realm=channel_limit.ACCOUNT_REALM,
+                                       kind="account")) is False
+    assert ("api", "uuid_limit_release uuid-1 hash rswitch_acct 55") in c.calls
+    assert "ACCOUNT_CHANNEL_LIMIT reject account=55 usage=11 max=10" in caplog.text
+
+
+def test_account_limit_log_mode_message(caplog):
+    with caplog.at_level("WARNING"):
+        assert run(channel_limit.admit(Conn(usage=11), 55, "55", 10, "log", realm=channel_limit.ACCOUNT_REALM,
+                                       kind="account")) is True
+    assert "ACCOUNT_CHANNEL_LIMIT would reject account=55 usage=11 max=10" in caplog.text
+
+
+def test_sip_message_unchanged(caplog):
+    with caplog.at_level("WARNING"):
+        run(channel_limit.admit(Conn(usage=3), 7, "0960", 2, "log"))
+    assert "CHANNEL_LIMIT would reject sip=0960 usage=3 max=2" in caplog.text
+    assert "ACCOUNT_CHANNEL_LIMIT" not in caplog.text
+
+
+def test_release_gives_a_slot_back():
+    c = Conn(usage=1)
+    run(channel_limit.release(c, channel_limit.REALM, 7))
+    assert c.calls == [("api", "uuid_limit_release uuid-1 hash rswitch_sip 7")]
+
+
+def test_the_two_modes_are_read_and_cached_separately():
+    class KeyedSession(Session):
+        def __init__(self, values):
+            super().__init__()
+            self.values, self.keys = values, []
+
+        def execute(self, stmt, params=None, *_a, **_k):
+            key = (params or {}).get("key")
+            self.keys.append(key)
+            v = self.values.get(key)
+
+            class R:
+                def scalar(self_inner):
+                    return v
+            return R()
+
+    s = KeyedSession({"sip_channel_limit_mode": "enforce", "account_channel_limit_mode": "log"})
+    assert channel_limit.get_mode(s, now=1.0) == "enforce"
+    assert channel_limit.get_mode(s, now=1.0, key=channel_limit.ACCOUNT_SETTING) == "log"
+    assert channel_limit.get_mode(s, now=2.0) == "enforce"
+    assert s.keys == ["sip_channel_limit_mode", "account_channel_limit_mode"]
+
+
+def test_account_channel_limit_reject_is_busy_too():
+    from tests.test_flows import FakeConn
+
+    class Handler:
+        async def handle(self, conn, session):
+            await conn.set_variable("ROUTE_ACTION", "REJECT")
+            await conn.set_variable("ROUTE_REJECT_REASON", "ACCOUNT_CHANNEL_LIMIT")
+
+    conn = FakeConn()
+    orig = flows._outbound
+    flows._outbound = Handler()
+    try:
+        run(flows.run_outbound(conn, None))
+    finally:
+        flows._outbound = orig
+    assert ("hangup", "USER_BUSY") in conn.executed
+    assert "answer" not in conn.apps()

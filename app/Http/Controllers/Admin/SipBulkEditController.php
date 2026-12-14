@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\SystemSetting;
 use App\Services\SipBulkEditService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -11,6 +12,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * SIP Accounts list → "Bulk Edit" modal.
  * Each field is "No change" unless the admin picks a value.
+ * Status and codecs reach the switch (cache flush, switched-off phones signed out);
+ * account channels set users.max_channels on the client accounts that own the selection.
  */
 class SipBulkEditController extends Controller
 {
@@ -34,6 +37,10 @@ class SipBulkEditController extends Controller
             'call_forward_dest_type' => ['required_if:forward,enable', 'nullable', Rule::in(['number', 'route'])],
             'call_forward_destination' => ['nullable', 'string', 'max:50', 'regex:/^\+?[0-9]+$/'],
             'call_forward_timeout' => ['nullable', 'integer', 'min:5', 'max:120'],
+            'status' => ['nullable', Rule::in(['active', 'suspended', 'disabled'])],
+            'codec_allow' => ['nullable', 'array', 'min:1'],
+            'codec_allow.*' => ['string', Rule::in($this->availableCodecs())],
+            'account_max_channels' => ['nullable', 'integer', 'min:1', 'max:1000'],
         ]);
 
         $actor = $request->user();
@@ -74,14 +81,41 @@ class SipBulkEditController extends Controller
             ];
         }
 
-        if (!$changes) {
+        if (!empty($v['status'])) {
+            $changes['status'] = $v['status'];
+        }
+        if (!empty($v['codec_allow'])) {
+            // Stored in the offered order, as the single edit form does.
+            $changes['codec_allow'] = implode(',', array_values(array_intersect($this->availableCodecs(), $v['codec_allow'])));
+        }
+        $accountChannels = isset($v['account_max_channels']) ? (int) $v['account_max_channels'] : null;
+
+        if (!$changes && $accountChannels === null) {
             return back()->with('error', 'Nothing changed: pick at least one setting.');
         }
 
         $result = $this->service->apply($actor, [
             'mode' => $v['mode'], 'ids' => $v['ids'] ?? [], 'filters' => $v['filters'] ?? [],
-        ], $changes);
+        ], $changes, $accountChannels);
 
-        return back()->with('success', "Updated {$result['updated']} SIP account(s).");
+        $parts = [];
+        if ($changes) {
+            $parts[] = "Updated {$result['updated']} SIP account(s)";
+        }
+        if ($accountChannels !== null) {
+            $parts[] = ($changes ? 'set' : 'Set') . " account channels to {$accountChannels} on {$result['accounts']} client account(s)";
+        }
+        if ($result['registrations_dropped'] > 0) {
+            $parts[] = "{$result['registrations_dropped']} registered phone(s) signed out";
+        }
+
+        return back()->with('success', implode(', ', $parts) . '.');
+    }
+
+    /** @return list<string> codecs an account may use (same list as the edit form) */
+    private function availableCodecs(): array
+    {
+        return array_values(array_filter(array_map('trim',
+            explode(',', (string) SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729')))));
     }
 }

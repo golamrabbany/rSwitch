@@ -10,23 +10,32 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * SIP Accounts → "Bulk Edit": change Channels, Allow P2P, Allow Recording,
- * Random Caller ID and Call Forwarding on one, several, or all SIP accounts
- * matching the list filter. Only the fields the admin picks change.
+ * Random Caller ID, Call Forwarding, Status and Codecs on one, several, or all
+ * SIP accounts matching the list filter, and the owning client accounts'
+ * channels (users.max_channels). Only the fields the admin picks change.
  *
- * No switch reload is needed: none of these columns are in the FreeSWITCH
- * directory (call_control/fs_xml.py). The engine reads them from the database
- * when each call is set up, so calls in progress are not touched and the next
- * call uses the new values.
+ * Most columns are read by the engine when each call is set up, so the next
+ * call uses them. Status and codecs are also in the FreeSWITCH directory
+ * (call_control/fs_xml.py), cached by the switch: after changing them the
+ * switch cache is flushed once and switched-off accounts lose their live
+ * registration. Calls in progress are never touched.
  */
 class SipBulkEditService
 {
     private const CHUNK = 500;
 
+    /** Columns that FreeSWITCH caches in its user directory. */
+    private const SWITCH_FIELDS = ['status', 'codec_allow'];
+
+    public function __construct(private SipProvisioningService $provisioning)
+    {
+    }
+
     /** Columns a bulk edit may write. */
     public const FIELDS = [
         'max_channels', 'allow_p2p', 'allow_recording', 'random_caller_id',
         'call_forward_enabled', 'call_forward_type', 'call_forward_dest_type',
-        'call_forward_destination', 'call_forward_timeout',
+        'call_forward_destination', 'call_forward_timeout', 'status', 'codec_allow',
     ];
 
     /**
@@ -50,42 +59,72 @@ class SipBulkEditService
 
     /**
      * @param array<string,mixed> $changes column => new value (subset of FIELDS)
-     * @return array{updated:int}
+     * @param int|null $accountChannels new users.max_channels for the client accounts owning the selection
+     * @return array{updated:int, accounts:int, registrations_dropped:int}
      */
-    public function apply(User $actor, array $selection, array $changes): array
+    public function apply(User $actor, array $selection, array $changes, ?int $accountChannels = null): array
     {
         $changes = array_intersect_key($changes, array_flip(self::FIELDS));
-        if (!$changes) {
-            return ['updated' => 0];
+        if (!$changes && $accountChannels === null) {
+            return ['updated' => 0, 'accounts' => 0, 'registrations_dropped' => 0];
         }
 
         $ids = $this->selectionQuery($actor, $selection)->pluck('id');
+        $audit = ['by' => $actor->id, 'count' => $ids->count()];
 
-        // For the audit log: per changed column, previous value => ids (enough to undo).
-        $previous = [];
-        foreach ($ids->chunk(5000) as $chunk) {
-            foreach (DB::table('sip_accounts')->whereIn('id', $chunk->all())->get(array_merge(['id'], array_keys($changes))) as $row) {
-                foreach (array_keys($changes) as $col) {
-                    $key = $row->$col === null ? 'null' : (string) $row->$col;
-                    $previous[$col][$key][] = $row->id;
+        if ($changes) {
+            // For the audit log: per changed column, previous value => ids (enough to undo).
+            $previous = [];
+            foreach ($ids->chunk(5000) as $chunk) {
+                foreach (DB::table('sip_accounts')->whereIn('id', $chunk->all())->get(array_merge(['id'], array_keys($changes))) as $row) {
+                    foreach (array_keys($changes) as $col) {
+                        $key = $row->$col === null ? 'null' : (string) $row->$col;
+                        $previous[$col][$key][] = $row->id;
+                    }
                 }
             }
+
+            foreach ($ids->chunk(self::CHUNK) as $chunk) {
+                DB::transaction(fn () => DB::table('sip_accounts')
+                    ->whereIn('id', $chunk->all())
+                    ->update($changes + ['updated_at' => now()]));
+            }
+            $audit += ['changes' => $changes, 'previous' => $previous];
         }
 
-        $updated = 0;
-        foreach ($ids->chunk(self::CHUNK) as $chunk) {
-            $updated += DB::transaction(fn () => DB::table('sip_accounts')
-                ->whereIn('id', $chunk->all())
-                ->update($changes + ['updated_at' => now()]));
+        // Client accounts that own the selected SIP accounts.
+        $accounts = 0;
+        if ($accountChannels !== null) {
+            $userIds = collect();
+            foreach ($ids->chunk(5000) as $chunk) {
+                $userIds = $userIds->merge(DB::table('sip_accounts')->whereIn('id', $chunk->all())->distinct()->pluck('user_id'));
+            }
+            $userIds = DB::table('users')->whereIn('id', $userIds->unique()->values()->all())
+                ->where('role', 'client')->pluck('max_channels', 'id');
+            $prevAccounts = [];
+            foreach ($userIds as $uid => $old) {
+                $prevAccounts[(string) $old][] = $uid;
+            }
+            foreach ($userIds->keys()->chunk(self::CHUNK) as $chunk) {
+                DB::transaction(fn () => DB::table('users')->whereIn('id', $chunk->all())
+                    ->update(['max_channels' => $accountChannels, 'updated_at' => now()]));
+            }
+            $accounts = $userIds->count();
+            $audit += ['account_max_channels' => $accountChannels, 'accounts' => $accounts,
+                'previous_account_max_channels' => $prevAccounts];
         }
 
-        AuditService::logAction('sip_account.bulk_updated', null, [
-            'by' => $actor->id,
-            'count' => $ids->count(),
-            'changes' => $changes,
-            'previous' => $previous,
-        ]);
+        $dropped = 0;
+        if (array_intersect_key($changes, array_flip(self::SWITCH_FIELDS))) {
+            $off = isset($changes['status']) && $changes['status'] !== 'active'
+                ? SipAccount::whereIn('id', $ids->all())->pluck('username')
+                : collect();
+            $dropped = $this->provisioning->syncBulk($off);
+            $audit['registrations_dropped'] = $dropped;
+        }
 
-        return ['updated' => $ids->count()];
+        AuditService::logAction('sip_account.bulk_updated', null, $audit);
+
+        return ['updated' => $changes ? $ids->count() : 0, 'accounts' => $accounts, 'registrations_dropped' => $dropped];
     }
 }

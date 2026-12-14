@@ -2,6 +2,7 @@
 @php
     $bulkFilters = collect(request()->only(\App\Support\SipAccountListFilters::KEYS))->filter(fn ($v) => $v !== null && $v !== '')->all();
     $isSuper = auth()->user()->isSuperAdmin();
+    $bulkCodecs = array_values(array_filter(array_map('trim', explode(',', (string) \App\Models\SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729')))));
 @endphp
 <div x-data="sipBulkModal()" @sip-bulk-modal.window="open($event.detail)">
     <div x-show="show" x-cloak class="relative z-50">
@@ -59,6 +60,65 @@
                                 <input type="number" name="max_channels" x-model="channels" min="1" max="300" placeholder="No change" class="form-input">
                             </div>
                             <p class="text-xs text-gray-500 pb-2">Leave empty to keep each account's value.</p>
+                        </div>
+
+                        {{-- Account channels --}}
+                        <div class="grid grid-cols-2 gap-4 items-end">
+                            <div>
+                                <label class="form-label">Account channels</label>
+                                <input type="number" name="account_max_channels" x-model="accountChannels" min="1" max="1000" placeholder="No change" class="form-input">
+                            </div>
+                            <p class="text-xs text-gray-500 pb-2">Client account limit: all its SIP accounts together. Set on the accounts that own the selection.</p>
+                        </div>
+
+                        {{-- Status --}}
+                        <div class="border border-gray-200 rounded-lg">
+                            <div class="flex items-center justify-between gap-3 px-3 py-2.5">
+                                <div>
+                                    <p class="text-sm font-medium text-gray-900">Status</p>
+                                    <p class="text-xs text-gray-500">Suspended or disabled accounts cannot register or call</p>
+                                </div>
+                                <select name="status" x-model="status" class="form-input w-32 py-1.5 text-sm">
+                                    <option value="">No change</option>
+                                    <option value="active">Active</option>
+                                    <option value="suspended">Suspended</option>
+                                    <option value="disabled">Disabled</option>
+                                </select>
+                            </div>
+                            <p x-show="status === 'suspended' || status === 'disabled'" x-cloak class="px-3 pb-2.5 text-xs text-amber-700">
+                                Registered phones of these accounts are signed out at once. Calls in progress continue.
+                            </p>
+                        </div>
+
+                        {{-- Codecs --}}
+                        <div class="border border-gray-200 rounded-lg">
+                            <div class="flex items-center justify-between gap-3 px-3 py-2.5">
+                                <div>
+                                    <p class="text-sm font-medium text-gray-900">Codecs</p>
+                                    <p class="text-xs text-gray-500">Audio codecs the phones may use</p>
+                                </div>
+                                <select x-model="codecsOn" class="form-input w-32 py-1.5 text-sm">
+                                    <option value="">No change</option>
+                                    <option value="1">Set to…</option>
+                                </select>
+                            </div>
+                            <div x-show="codecsOn === '1'" x-cloak class="px-3 pb-3 border-t border-gray-100 pt-3">
+                                <div class="flex flex-wrap gap-2">
+                                    @foreach($bulkCodecs as $codec)
+                                        <button type="button" @click="toggleCodec('{{ $codec }}')"
+                                            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm font-medium transition-all duration-150 cursor-pointer"
+                                            :class="codecs.includes('{{ $codec }}')
+                                                ? 'bg-indigo-50 border-indigo-300 text-indigo-700 ring-1 ring-indigo-200'
+                                                : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300 hover:bg-gray-50'">
+                                            <span class="font-mono">{{ $codec }}</span>
+                                        </button>
+                                    @endforeach
+                                </div>
+                                <template x-if="codecsOn === '1'">
+                                    <div><template x-for="c in codecs" :key="c"><input type="hidden" name="codec_allow[]" :value="c"></template></div>
+                                </template>
+                                <p class="form-hint mt-2" :class="codecs.length ? '' : 'text-red-600'" x-text="codecs.length ? 'Phones pick up the new list on their next call.' : 'Pick at least one codec.'"></p>
+                            </div>
                         </div>
 
                         {{-- Toggles --}}
@@ -139,6 +199,7 @@
 
                         <div class="p-3 rounded-lg bg-gray-50 text-xs text-gray-500">
                             Takes effect on the next call of each account. Calls in progress keep their current settings.
+                            Status and codec changes are sent to the switch at once.
                             @unless($isSuper) Random Caller ID can be changed by a super admin only. @endunless
                         </div>
                     </div>
@@ -183,22 +244,33 @@ function sipBulkModal() {
         show: false, mode: 'selected', ids: [], submitting: false,
         channels: '', t: { allow_p2p: '', allow_recording: '', random_caller_id: '' },
         forward: '', destType: 'route', destination: '',
+        accountChannels: '', status: '', codecsOn: '', codecs: [],
         open(d) {
             Object.assign(this, { ids: d.ids, mode: d.mode, submitting: false, channels: '',
-                t: { allow_p2p: '', allow_recording: '', random_caller_id: '' }, forward: '', destType: 'route', destination: '' });
+                t: { allow_p2p: '', allow_recording: '', random_caller_id: '' }, forward: '', destType: 'route', destination: '',
+                accountChannels: '', status: '', codecsOn: '', codecs: @json($bulkCodecs) });
             this.show = true;
+        },
+        toggleCodec(c) {
+            const i = this.codecs.indexOf(c);
+            if (i > -1) { this.codecs.splice(i, 1); } else { this.codecs.push(c); }
         },
         get count() { return this.mode === 'filter' ? _sipTotal : this.ids.length; },
         get changed() {
-            return this.channels !== '' || Object.values(this.t).some(v => v !== '') || this.forward !== '';
+            return this.channels !== '' || Object.values(this.t).some(v => v !== '') || this.forward !== ''
+                || this.accountChannels !== '' || this.status !== '' || this.codecsOn === '1';
         },
         get canSubmit() {
             if (this.submitting || !this.count || !this.changed) return false;
             if (this.forward === 'enable' && this.destType === 'number' && !this.destination.trim()) return false;
+            if (this.codecsOn === '1' && !this.codecs.length) return false;
             return true;
         },
         confirmText() {
-            // Big edits get one plain confirmation.
+            // Switching accounts off always asks; other big edits get one plain confirmation.
+            if (this.status === 'suspended' || this.status === 'disabled') {
+                return window.confirm(this.count + ' SIP account(s) will be ' + this.status + ' and their phones signed out. Continue?');
+            }
             return this.count < 100 || window.confirm('Apply these changes to ' + this.count + ' SIP accounts?');
         },
     };

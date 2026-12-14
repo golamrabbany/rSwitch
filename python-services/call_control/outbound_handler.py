@@ -339,7 +339,7 @@ class OutboundCallHandler:
                        u.id as uid, u.name, u.role, u.parent_id, u.status as user_status,
                        u.billing_type, u.balance, u.credit_limit, u.rate_group_id,
                        u.min_balance_for_calls, u.daily_spend_limit, u.daily_call_limit,
-                       u.destination_whitelist_enabled
+                       u.destination_whitelist_enabled, u.max_channels as account_max_channels
                 FROM sip_accounts s
                 JOIN users u ON s.user_id = u.id
                 WHERE s.username = :username
@@ -377,6 +377,19 @@ class OutboundCallHandler:
         if not await channel_limit.admit(agi, row.id, username, row.max_channels,
                                          channel_limit.get_mode(session)):
             await self._reject(agi, session, "CHANNEL_LIMIT",
+                               caller=caller_id, callee=extension, src_ip=src_ip,
+                               user_agent=user_agent, sip_id=row.id,
+                               user_id=row.uid, reseller_id=row.parent_id)
+            return
+
+        # 2d. Concurrent call limit of the CLIENT ACCOUNT that owns that SIP
+        # account: all of its SIP accounts together (users.max_channels).
+        if not await channel_limit.admit(agi, row.uid, str(row.uid), row.account_max_channels,
+                                         channel_limit.get_mode(session, key=channel_limit.ACCOUNT_SETTING),
+                                         realm=channel_limit.ACCOUNT_REALM, kind="account"):
+            # Refused before dialling: give the SIP account its slot back too.
+            await channel_limit.release(agi, channel_limit.REALM, row.id)
+            await self._reject(agi, session, "ACCOUNT_CHANNEL_LIMIT",
                                caller=caller_id, callee=extension, src_ip=src_ip,
                                user_agent=user_agent, sip_id=row.id,
                                user_id=row.uid, reseller_id=row.parent_id)

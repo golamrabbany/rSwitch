@@ -66,6 +66,49 @@ class SipProvisioningService
     }
 
     /**
+     * After a bulk change of status or codecs on many accounts at once: one flush
+     * of FreeSWITCH's whole user cache (each account is fetched again from the
+     * engine on its next REGISTER or call), drop the live registrations of the
+     * accounts that were switched off (only those actually registered), and one
+     * ACL reload. Calls in progress are not touched.
+     *
+     * @param iterable<string> $deactivatedUsernames
+     * @return int registrations dropped
+     */
+    public function syncBulk(iterable $deactivatedUsernames): int
+    {
+        $this->api('xml_flush_cache');
+
+        $off = [];
+        foreach ($deactivatedUsernames as $u) {
+            if (preg_match(self::SAFE_USERNAME, (string) $u)) {
+                $off[(string) $u] = true;
+            }
+        }
+        $dropped = 0;
+        if ($off) {
+            try {
+                $regs = json_decode($this->esl->api('show registrations as json'), true);
+            } catch (\Throwable $e) {
+                Log::warning("SipProvisioning: cannot list registrations - {$e->getMessage()}");
+                $regs = null;
+            }
+            foreach ((array) ($regs['rows'] ?? []) as $row) {
+                $user = (string) ($row['reg_user'] ?? '');
+                if ($user !== '' && isset($off[$user])) {
+                    $this->api("sofia profile internal flush_inbound_reg {$user}@{$this->domain()} reboot");
+                    unset($off[$user]); // once per account, however many contacts
+                    $dropped++;
+                }
+            }
+        }
+
+        $this->reloadSwitch();
+
+        return $dropped;
+    }
+
+    /**
      * Reload FreeSWITCH's ACLs (the sip_ips list of IP-auth accounts and the trunk list).
      * Call once after a batch of skipReload provisions (was the Asterisk PJSIP reload).
      */

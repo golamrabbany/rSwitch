@@ -1,4 +1,5 @@
-"""Per-SIP-account concurrent call limit (sip_accounts.max_channels).
+"""Concurrent call limits: per SIP account (sip_accounts.max_channels) and per
+client account, all its SIP accounts together (users.max_channels).
 
 Counting lives in FreeSWITCH, not here: every outbound call runs
 `limit hash rswitch_sip <sip id> -1` (count only, never refuse by itself).
@@ -12,6 +13,10 @@ The engine then decides, by the System Setting `sip_channel_limit_mode`:
   log      count; log "would reject" when over the limit, but let the call through
   enforce  count; refuse the call when its position is over max_channels
 
+The client-account limit works the same way in its own realm (rswitch_acct,
+keyed by the user id of the account that owns the calling SIP account), under
+its own setting `account_channel_limit_mode`.
+
 Anything unexpected (setting unreadable, FreeSWITCH reply without a count)
 lets the call through: a broken limiter must never stop traffic.
 """
@@ -24,34 +29,49 @@ from sqlalchemy import text
 logger = logging.getLogger(__name__)
 
 REALM = "rswitch_sip"
+ACCOUNT_REALM = "rswitch_acct"
+SETTING = "sip_channel_limit_mode"
+ACCOUNT_SETTING = "account_channel_limit_mode"
 MODES = ("off", "log", "enforce")
 _CACHE_SECONDS = 15.0
-_cache: dict = {"mode": None, "at": 0.0}
+_caches: dict = {SETTING: {"mode": None, "at": 0.0}, ACCOUNT_SETTING: {"mode": None, "at": 0.0}}
+_cache = _caches[SETTING]  # the SIP limit's entry (kept under its old name)
 
 
-def get_mode(session, now: float | None = None) -> str:
+def get_mode(session, now: float | None = None, key: str = SETTING) -> str:
     """The configured mode, re-read from system_settings at most every 15 s."""
     now = time.monotonic() if now is None else now
-    if _cache["mode"] is not None and now - _cache["at"] < _CACHE_SECONDS:
-        return _cache["mode"]
+    cache = _caches.setdefault(key, {"mode": None, "at": 0.0})
+    if cache["mode"] is not None and now - cache["at"] < _CACHE_SECONDS:
+        return cache["mode"]
     try:
         value = session.execute(
-            text("SELECT value FROM system_settings WHERE `key` = 'sip_channel_limit_mode' LIMIT 1")
+            text("SELECT value FROM system_settings WHERE `key` = :key LIMIT 1"), {"key": key}
         ).scalar()
         mode = value if value in MODES else "off"
     except Exception as e:
-        logger.warning(f"channel limit: cannot read sip_channel_limit_mode ({e}); keeping {_cache['mode'] or 'off'}")
+        logger.warning(f"channel limit: cannot read {key} ({e}); keeping {cache['mode'] or 'off'}")
         try:
             session.rollback()
         except Exception:
             pass
-        mode = _cache["mode"] or "off"
-    _cache.update(mode=mode, at=now)
+        mode = cache["mode"] or "off"
+    cache.update(mode=mode, at=now)
     return mode
 
 
-async def admit(conn, sip_id: int, username: str, max_channels, mode: str) -> bool:
-    """Count this call against its SIP account. False = refuse it (enforce mode only).
+async def release(conn, realm: str, resource) -> None:
+    """Give this call's slot in `realm` back (a refused call, before its hangup)."""
+    try:
+        await conn.api(f"uuid_limit_release {conn.get_unique_id()} hash {realm} {int(resource)}")
+    except Exception as e:
+        logger.warning(f"channel limit: release {realm}/{resource} failed: {e}")
+
+
+async def admit(conn, sip_id: int, username: str, max_channels, mode: str, *,
+                realm: str = REALM, kind: str = "sip") -> bool:
+    """Count this call against its SIP account (or, with realm=ACCOUNT_REALM, its
+    client account). False = refuse it (enforce mode only).
 
     A refused call gives its slot back at once, so it does not hold a place
     while it is being hung up.
@@ -60,7 +80,7 @@ async def admit(conn, sip_id: int, username: str, max_channels, mode: str) -> bo
         return True
 
     resource = str(int(sip_id))
-    await conn.exec("limit", f"hash {REALM} {resource} -1")
+    await conn.exec("limit", f"hash {realm} {resource} -1")
     raw = await conn.get_variable("limit_usage")
     try:
         usage = int(raw)
@@ -75,10 +95,11 @@ async def admit(conn, sip_id: int, username: str, max_channels, mode: str) -> bo
     if limit <= 0 or usage <= limit:
         return True
 
+    tag = "CHANNEL_LIMIT" if kind == "sip" else "ACCOUNT_CHANNEL_LIMIT"
     if mode == "log":
-        logger.warning(f"CHANNEL_LIMIT would reject sip={username} usage={usage} max={limit}")
+        logger.warning(f"{tag} would reject {kind}={username} usage={usage} max={limit}")
         return True
 
-    logger.warning(f"CHANNEL_LIMIT reject sip={username} usage={usage} max={limit}")
-    await conn.api(f"uuid_limit_release {conn.get_unique_id()} hash {REALM} {resource}")
+    logger.warning(f"{tag} reject {kind}={username} usage={usage} max={limit}")
+    await conn.api(f"uuid_limit_release {conn.get_unique_id()} hash {realm} {resource}")
     return False

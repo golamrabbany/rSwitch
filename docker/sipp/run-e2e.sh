@@ -420,6 +420,40 @@ check 18 "log only: both calls answered" "2" "$(sql "SELECT COUNT(*) FROM call_r
 check 18 "log only: 'would reject' logged" "1" "$(docker logs --since "$SINCE" rswitch-python-api-1 2>&1 | grep -c "CHANNEL_LIMIT would reject sip=$SIP_A usage=2 max=1")"
 sql "UPDATE sip_accounts SET max_channels=2 WHERE id=$SIP_A_ID"
 
+# --- 18b. account channel limit (users.max_channels: all the client's SIP accounts together) ---
+# SIP limit 5, account limit 1, both enforced: a second call is refused by the ACCOUNT limit
+# (486, FAILED ACCOUNT_CHANNEL_LIMIT CDR), and it gives its SIP slot back.
+acct_mode() { sql "UPDATE system_settings SET value='$1' WHERE \`key\`='account_channel_limit_mode'"; }
+ACCT_MAX_BEFORE=$(sql "SELECT max_channels FROM users WHERE id=$CLIENT_ID")
+sql "UPDATE sip_accounts SET max_channels=5 WHERE id=$SIP_A_ID"
+sql "UPDATE users SET max_channels=1 WHERE id=$CLIENT_ID"
+acct_mode enforce
+limit_mode enforce   # waits 16 s: both modes re-read
+sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 40s
+phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 8000 &
+FIRST_PID=$!
+sleep 4
+acct_usage=$(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_acct $CLIENT_ID" 2>/dev/null | tr -d '\r\n')
+phone_call uac_call_fail.xml 99912345 "$SIP_A" "$SIP_A_PW"
+sleep 2
+sip_usage=$(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_sip $SIP_A_ID" 2>/dev/null | tr -d '\r\n')
+IFS=$'\t' read -r disp cause bill <<<"$(latest "disposition, hangup_cause, IFNULL(total_cost,0)")"
+check 18b "account: FreeSWITCH counts the client's running call" "1" "$acct_usage"
+check 18b "account: 2nd call refused" "FAILED" "$disp"
+check 18b "account: reason ACCOUNT_CHANNEL_LIMIT" "ACCOUNT_CHANNEL_LIMIT" "$cause"
+check 18b "account: refused call costs nothing" "1" "$(awk -v b="$bill" 'BEGIN{print (b+0==0)?1:0}')"
+check 18b "account: refused call gave its SIP slot back" "1" "$sip_usage"
+wait "$FIRST_PID"
+ACCT_Q="FROM call_records WHERE user_id=$CLIENT_ID AND call_start >= NOW() - INTERVAL 1 HOUR AND NOT (hangup_cause <=> 'CHANNEL_LIMIT') AND NOT (hangup_cause <=> 'ACCOUNT_CHANNEL_LIMIT') ORDER BY id DESC LIMIT 1"
+for _ in $(seq 1 30); do [ "$(sql "SELECT status <> 'in_progress' $ACCT_Q")" = "1" ] && break; sleep 0.5; done
+IFS=$'\t' read -r disp billsec <<<"$(sql "SELECT disposition, billsec $ACCT_Q")"
+check 18b "account: 1st call answered and billed as usual" "1" "$([ "$disp" = ANSWERED ] && [ "${billsec:-0}" -ge 7 ] && [ "${billsec:-0}" -le 9 ] && echo 1 || echo 0)" "disp=$disp billsec=$billsec"
+check 18b "account: both counts back to 0" "0 0" "$(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_acct $CLIENT_ID" 2>/dev/null | tr -d '\r\n') $(dc exec -T freeswitch fs_cli -x "limit_usage hash rswitch_sip $SIP_A_ID" 2>/dev/null | tr -d '\r\n')"
+acct_mode log
+limit_mode log
+sql "UPDATE users SET max_channels=$ACCT_MAX_BEFORE WHERE id=$CLIENT_ID"
+sql "UPDATE sip_accounts SET max_channels=2 WHERE id=$SIP_A_ID"
+
 # --- report ------------------------------------------------------------------------------
 printf '%s\n' "${RESULTS[@]}"
 echo "passed=$PASS failed=$FAIL"

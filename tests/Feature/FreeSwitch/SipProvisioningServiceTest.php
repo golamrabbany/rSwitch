@@ -126,4 +126,35 @@ class SipProvisioningServiceTest extends TestCase
         $sip->update(['status' => 'suspended']);
         $this->assertFalse($this->service()->isProvisioned($sip->fresh()));
     }
+
+    public function test_sync_bulk_flushes_once_and_signs_out_only_registered_switched_off_accounts(): void
+    {
+        $this->esl->replies['show registrations as json'] = json_encode(['row_count' => 3, 'rows' => [
+            ['reg_user' => '2001', 'realm' => 'rswitch.local'],
+            ['reg_user' => '2001', 'realm' => 'rswitch.local'],   // second contact, same account
+            ['reg_user' => '9999', 'realm' => 'rswitch.local'],   // still active: left alone
+        ]]);
+
+        $dropped = $this->service()->syncBulk(['2001', '2002', 'bad name;x']);
+
+        $this->assertSame(1, $dropped);
+        $this->assertSame([
+            'xml_flush_cache',
+            'show registrations as json',
+            'sofia profile internal flush_inbound_reg 2001@rswitch.local reboot',
+            'reloadacl',
+        ], $this->esl->commands);
+    }
+
+    public function test_sync_bulk_without_switched_off_accounts_does_not_list_registrations(): void
+    {
+        $this->assertSame(0, $this->service()->syncBulk([]));
+        $this->assertSame(['xml_flush_cache', 'reloadacl'], $this->esl->commands);
+    }
+
+    public function test_sync_bulk_with_freeswitch_down_does_not_throw(): void
+    {
+        $this->esl->down = true;
+        $this->assertSame(0, $this->service()->syncBulk(['2001']));
+    }
 }

@@ -5,14 +5,17 @@ namespace Tests\Feature\Admin;
 use App\Models\AuditLog;
 use App\Models\SipAccount;
 use App\Models\User;
+use App\Services\FreeSwitch\EslClient;
+use Tests\Feature\FreeSwitch\FakeEslClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * SIP Accounts → "Bulk Edit": channels, P2P, recording, random CLI, forwarding
- * on selected accounts or all matching the filter; untouched fields stay as-is.
+ * SIP Accounts → "Bulk Edit": channels, P2P, recording, random CLI, forwarding,
+ * status, codecs and account channels on selected accounts or all matching the
+ * filter; untouched fields stay as-is.
  */
 class SipBulkEditTest extends TestCase
 {
@@ -21,6 +24,7 @@ class SipBulkEditTest extends TestCase
     private User $super;
     private User $reseller;
     private User $client;
+    private FakeEslClient $esl;
 
     protected function setUp(): void
     {
@@ -34,6 +38,9 @@ class SipBulkEditTest extends TestCase
         $this->reseller->assignRole('reseller');
         $this->client = User::factory()->create(['role' => 'client', 'parent_id' => $this->reseller->id]);
         $this->client->assignRole('client');
+        config(['freeswitch.domain' => 'rswitch.local']);
+        $this->esl = new FakeEslClient();
+        $this->app->instance(EslClient::class, $this->esl);
     }
 
     private function sip(?User $owner = null, array $attrs = []): SipAccount
@@ -185,5 +192,90 @@ class SipBulkEditTest extends TestCase
         $this->assertStringContainsString('value="' . $a->id . '" x-model.number="ids"', $html);
         $this->assertStringContainsString(route('admin.sip-accounts.bulk-edit'), $html);
         $this->assertStringContainsString('name="random_caller_id"', $html);
+    }
+
+    // --- status, codecs, account channels ---------------------------------------
+
+    public function test_suspend_reaches_the_switch_and_signs_out_registered_phones(): void
+    {
+        $a = $this->sip(null, ['username' => '3001']);
+        $b = $this->sip(null, ['username' => '3002']);
+        $this->esl->replies['show registrations as json'] = json_encode(['rows' => [['reg_user' => '3001']]]);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id, $b->id], 'status' => 'suspended'])
+            ->assertSessionHas('success', 'Updated 2 SIP account(s), 1 registered phone(s) signed out.');
+
+        $this->assertSame(['suspended', 'suspended'], SipAccount::whereIn('id', [$a->id, $b->id])->pluck('status')->all());
+        $this->assertSame([
+            'xml_flush_cache', 'show registrations as json',
+            'sofia profile internal flush_inbound_reg 3001@rswitch.local reboot', 'reloadacl',
+        ], $this->esl->commands);
+    }
+
+    public function test_activate_flushes_the_switch_cache_without_signing_anyone_out(): void
+    {
+        $a = $this->sip(null, ['status' => 'suspended']);
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'status' => 'active'])->assertSessionHas('success');
+        $this->assertSame('active', $a->fresh()->status);
+        $this->assertSame(['xml_flush_cache', 'reloadacl'], $this->esl->commands);
+    }
+
+    public function test_codecs_are_stored_in_the_offered_order_and_reach_the_switch(): void
+    {
+        $a = $this->sip(null, ['codec_allow' => 'ulaw,alaw,g729']);
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'codec_allow' => ['g729', 'ulaw']])->assertSessionHas('success');
+        $this->assertSame('ulaw,g729', $a->fresh()->codec_allow);
+        $this->assertSame(['xml_flush_cache', 'reloadacl'], $this->esl->commands);
+    }
+
+    public function test_unknown_or_empty_codec_list_is_refused(): void
+    {
+        $a = $this->sip(null, ['codec_allow' => 'ulaw']);
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'codec_allow' => ['opus']])->assertSessionHasErrors('codec_allow.0');
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'codec_allow' => []])->assertSessionHasErrors('codec_allow');
+        $this->assertSame('ulaw', $a->fresh()->codec_allow);
+    }
+
+    public function test_other_fields_do_not_touch_the_switch(): void
+    {
+        $a = $this->sip();
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'allow_p2p' => '1', 'max_channels' => 5]);
+        $this->assertSame([], $this->esl->commands);
+    }
+
+    public function test_account_channels_set_on_the_owning_client_accounts_only(): void
+    {
+        $other = User::factory()->create(['role' => 'client', 'parent_id' => $this->reseller->id, 'max_channels' => 10]);
+        $this->client->update(['max_channels' => 10]);
+        $a = $this->sip();
+        $b = $this->sip();
+        $untouched = $this->sip($other);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id, $b->id], 'account_max_channels' => 300])
+            ->assertSessionHas('success', 'Set account channels to 300 on 1 client account(s).');
+
+        $this->assertSame(300, (int) $this->client->fresh()->max_channels);
+        $this->assertSame(10, (int) $other->fresh()->max_channels);
+        $this->assertSame(2, (int) $a->fresh()->max_channels);   // SIP limit unchanged
+        $log = AuditLog::where('action', 'sip_account.bulk_updated')->latest('id')->firstOrFail();
+        $data = json_encode([$log->old_values, $log->new_values]);
+        $this->assertStringContainsString('"previous_account_max_channels":{"10":[' . $this->client->id . ']}', $data);
+        $this->assertSame([], $this->esl->commands);
+    }
+
+    public function test_account_channels_range(): void
+    {
+        $a = $this->sip();
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'account_max_channels' => 0])->assertSessionHasErrors('account_max_channels');
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'account_max_channels' => 1001])->assertSessionHasErrors('account_max_channels');
+    }
+
+    public function test_modal_offers_the_new_options(): void
+    {
+        $this->sip();
+        $html = $this->actingAs($this->super)->get(route('admin.sip-accounts.index'))->assertOk()->getContent();
+        $this->assertStringContainsString('name="account_max_channels"', $html);
+        $this->assertStringContainsString('name="status"', $html);
+        $this->assertStringContainsString('name="codec_allow[]"', $html);
     }
 }

@@ -15,6 +15,9 @@ class FakeEslClient extends EslClient
 
     public bool $down = false;
 
+    /** @var array<string,string> reply for a command (exact match), default "+OK" */
+    public array $replies = [];
+
     public function __construct()
     {
         parent::__construct('fake', 0, 'fake');
@@ -27,6 +30,6 @@ class FakeEslClient extends EslClient
         }
         $this->commands[] = $command;
 
-        return '+OK';
+        return $this->replies[$command] ?? '+OK';
     }
 }

@@ -35,6 +35,7 @@ class SystemSettingController extends Controller
             'settings.kyc_api_max_sip_per_customer' => ['sometimes', 'required', 'integer', 'min:1', 'max:50'],
             'settings.kyc_api_signup_balance' => ['sometimes', 'required', 'numeric', 'min:0', 'max:100000'],
             'settings.sip_channel_limit_mode' => ['sometimes', 'required', Rule::in(['off', 'log', 'enforce'])],
+            'settings.account_channel_limit_mode' => ['sometimes', 'required', Rule::in(['off', 'log', 'enforce'])],
             'settings.kyc_api_codecs' => ['sometimes', 'required', 'regex:/^[a-z0-9]+(,[a-z0-9]+)*$/'],
         ], [], [
             'settings.kyc_api_parent_id' => 'reseller',
