@@ -29,7 +29,7 @@ class SipAccountController extends Controller
         // Scope (non-super admins) + list filters, shared with Bulk Edit.
         SipAccountListFilters::apply($query, $request->only(SipAccountListFilters::KEYS), $authUser);
 
-        $sipAccounts = $query->orderByDesc('id')->paginate(20);
+        $sipAccounts = $query->orderByDesc('id')->paginate(\App\Support\PerPage::resolve(20));
 
         // Get resellers for filter (small dataset, safe to preload)
         $resellerQuery = User::where('role', 'reseller')->orderBy('name');

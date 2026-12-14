@@ -26,7 +26,7 @@ class WhitelistController extends Controller
             $query->where('user_id', $request->user_id);
         }
 
-        $entries = $query->orderBy('created_at', 'desc')->paginate(20);
+        $entries = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         $users = User::whereIn('role', ['reseller', 'client'])->orderBy('name')->get(['id', 'name', 'email']);
 

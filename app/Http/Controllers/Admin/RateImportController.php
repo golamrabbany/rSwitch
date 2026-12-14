@@ -29,7 +29,7 @@ class RateImportController extends Controller
             $query->where('created_at', '<=', $request->date_to . ' 23:59:59');
         }
 
-        $imports = $query->orderByDesc('created_at')->paginate(30)->withQueryString();
+        $imports = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(30))->withQueryString();
 
         $rateGroups = RateGroup::orderBy('name')->get(['id', 'name']);
 

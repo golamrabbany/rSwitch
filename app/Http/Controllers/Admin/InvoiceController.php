@@ -35,7 +35,7 @@ class InvoiceController extends Controller
             $query->where('created_at', '<=', $request->date_to . ' 23:59:59');
         }
 
-        $invoices = $query->orderBy('created_at', 'desc')->paginate(20);
+        $invoices = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         $users = User::whereIn('role', ['reseller', 'client'])->orderBy('name')->get(['id', 'name', 'email']);
 

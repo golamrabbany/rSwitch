@@ -34,7 +34,7 @@ class AdminAssignmentController extends Controller
             $query->where('status', $request->status);
         }
 
-        $admins = $query->orderBy('created_at', 'desc')->paginate(20);
+        $admins = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.admins.index', compact('admins'));
     }

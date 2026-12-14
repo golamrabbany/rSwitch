@@ -37,7 +37,7 @@ class TransactionController extends Controller
             $query->where('created_at', '<=', $request->date_to . ' 23:59:59');
         }
 
-        $transactions = $query->orderBy('created_at', 'desc')->paginate(30);
+        $transactions = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(30));
 
         $clients = User::whereIn('id', $descendantIds)
             ->orderBy('name')

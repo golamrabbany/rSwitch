@@ -148,7 +148,7 @@
                 </div>
                 @if($logs->hasPages())
                     <div class="p-4 border-t border-gray-100">
-                        {{ $logs->links() }}
+                        <x-list-bar :paginator="$logs" variant="footer" />
                     </div>
                 @endif
             </div>

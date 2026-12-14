@@ -143,7 +143,7 @@
 
     @if($summary->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $summary->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$summary" variant="footer" />
         </div>
     @endif
 

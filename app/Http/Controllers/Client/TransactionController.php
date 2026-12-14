@@ -27,7 +27,7 @@ class TransactionController extends Controller
 
         $transactions = $query->with('creator:id,name')
             ->orderByDesc('created_at')
-            ->paginate(30);
+            ->paginate(\App\Support\PerPage::resolve(30));
 
         $currentBalance = auth()->user()->balance;
 

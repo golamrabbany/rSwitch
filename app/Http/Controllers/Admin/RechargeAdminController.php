@@ -39,7 +39,7 @@ class RechargeAdminController extends Controller
             $query->where('status', $request->status);
         }
 
-        $rechargeAdmins = $query->orderBy('created_at', 'desc')->paginate(20);
+        $rechargeAdmins = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.recharge-admins.index', compact('rechargeAdmins'));
     }

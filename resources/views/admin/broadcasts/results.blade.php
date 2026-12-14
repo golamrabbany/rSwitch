@@ -295,7 +295,7 @@
 
     @if($results->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $results->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$results" variant="footer" />
         </div>
     @endif
     @if($broadcast->type === 'survey' && !empty($surveyBreakdown))

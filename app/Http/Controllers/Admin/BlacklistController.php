@@ -27,7 +27,7 @@ class BlacklistController extends Controller
             $query->where('applies_to', $request->applies_to);
         }
 
-        $entries = $query->orderBy('created_at', 'desc')->paginate(20);
+        $entries = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.blacklist.index', compact('entries'));
     }

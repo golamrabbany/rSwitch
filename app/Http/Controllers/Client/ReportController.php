@@ -52,7 +52,7 @@ class ReportController extends Controller
             });
         }
 
-        $records = $query->orderByDesc('call_start')->paginate(25);
+        $records = $query->orderByDesc('call_start')->paginate(\App\Support\PerPage::resolve(25));
 
         $stats = $this->getFilteredStats($dateFrom, $dateTo, 'ANSWERED');
 
@@ -75,7 +75,7 @@ class ReportController extends Controller
             });
         }
 
-        $records = $query->orderByDesc('call_start')->paginate(50);
+        $records = $query->orderByDesc('call_start')->paginate(\App\Support\PerPage::resolve(50));
 
         $stats = $this->getFilteredStats($dateFrom, $dateTo, null, true);
 
@@ -94,7 +94,7 @@ class ReportController extends Controller
                 SUM(total_billable) as total_billable, SUM(total_cost) as total_cost')
             ->groupBy('date')
             ->orderByDesc('date')
-            ->paginate(31);
+            ->paginate(\App\Support\PerPage::resolve(31));
 
         $totals = DB::table('cdr_summary_daily')
             ->whereBetween('date', [$dateFrom->toDateString(), $dateTo->toDateString()])

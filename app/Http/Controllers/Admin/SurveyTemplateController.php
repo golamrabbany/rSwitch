@@ -26,7 +26,7 @@ class SurveyTemplateController extends Controller
             $query->where('name', 'like', '%' . $request->search . '%');
         }
 
-        $templates = $query->orderByDesc('created_at')->paginate(20);
+        $templates = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $baseQuery = SurveyTemplate::where('status', '!=', 'draft');
         if (!auth()->user()->isSuperAdmin()) {

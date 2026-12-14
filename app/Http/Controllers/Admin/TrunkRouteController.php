@@ -38,7 +38,7 @@ class TrunkRouteController extends Controller
             ->orderBy('prefix')
             ->orderBy('priority')
             ->orderByDesc('weight')
-            ->paginate(50);
+            ->paginate(\App\Support\PerPage::resolve(50));
 
         $trunks = Trunk::outgoing()->orderBy('name')->get();
 

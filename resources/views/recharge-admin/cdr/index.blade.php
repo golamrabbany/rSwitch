@@ -134,7 +134,7 @@
 
         @if($calls->hasPages())
             <div class="px-6 py-4 border-t border-gray-100">
-                {{ $calls->links() }}
+                <x-list-bar :paginator="$calls" variant="footer" />
             </div>
         @endif
     </div>

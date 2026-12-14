@@ -41,7 +41,7 @@ class SipAccountController extends Controller
             });
         }
 
-        $sipAccounts = $query->orderByDesc('created_at')->paginate(20);
+        $sipAccounts = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         // Only show clients in filter dropdown
         $users = User::whereIn('id', $clientIds)->orderBy('name')->get();

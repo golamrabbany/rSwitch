@@ -99,7 +99,7 @@
 
     @if($payments->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $payments->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$payments" variant="footer" />
         </div>
     @endif
 </x-reseller-layout>

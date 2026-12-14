@@ -86,7 +86,7 @@
 
     @if($invoices->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $invoices->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$invoices" variant="footer" />
         </div>
     @endif
 </x-client-layout>

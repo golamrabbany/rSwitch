@@ -135,7 +135,7 @@
 
     @if($transactions->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $transactions->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$transactions" variant="footer" />
         </div>
     @endif
 

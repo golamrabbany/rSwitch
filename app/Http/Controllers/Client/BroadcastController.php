@@ -21,7 +21,7 @@ class BroadcastController extends Controller
             $query->where('status', $request->status);
         }
 
-        $broadcasts = $query->orderByDesc('created_at')->paginate(20);
+        $broadcasts = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $baseQuery = Broadcast::where('user_id', auth()->id());
         $stats = [
@@ -269,7 +269,7 @@ class BroadcastController extends Controller
     {
         abort_unless($broadcast->user_id === auth()->id(), 403);
 
-        $results = $broadcast->numbers()->orderByDesc('updated_at')->paginate(50);
+        $results = $broadcast->numbers()->orderByDesc('updated_at')->paginate(\App\Support\PerPage::resolve(50));
 
         $statsRow = $broadcast->numbers()
             ->selectRaw('COUNT(*) as total, SUM(status = "answered") as answered, SUM(status IN ("failed","no_answer","busy")) as failed, COALESCE(SUM(cost), 0) as cost, AVG(CASE WHEN duration > 0 THEN duration END) as avg_duration')

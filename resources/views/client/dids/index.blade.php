@@ -104,7 +104,7 @@
 
     @if($dids->hasPages())
         <div class="mt-6">
-            {{ $dids->withQueryString()->links() }}
+            <x-list-bar :paginator="$dids" variant="footer" />
         </div>
     @endif
 </x-client-layout>

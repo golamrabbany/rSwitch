@@ -34,7 +34,7 @@ class TransactionController extends Controller
             $query->where('description', 'like', "%{$search}%");
         }
 
-        $transactions = $query->orderBy('created_at', 'desc')->paginate(30);
+        $transactions = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(30));
 
         $users = User::whereIn('role', ['reseller', 'client'])->orderBy('name')->get(['id', 'name', 'email', 'role']);
 

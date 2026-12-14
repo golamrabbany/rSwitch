@@ -89,7 +89,7 @@
 
         @if($users->hasPages())
             <div class="px-6 py-4 border-t border-gray-100">
-                {{ $users->links() }}
+                <x-list-bar :paginator="$users" variant="footer" />
             </div>
         @endif
     </div>

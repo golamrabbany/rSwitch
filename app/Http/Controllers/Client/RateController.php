@@ -26,7 +26,7 @@ class RateController extends Controller
             });
         }
 
-        $rates = $query->orderBy('prefix')->paginate(25);
+        $rates = $query->orderBy('prefix')->paginate(\App\Support\PerPage::resolve(25));
 
         return view('client.rates.index', compact('rateGroup', 'rates'));
     }

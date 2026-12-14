@@ -33,7 +33,7 @@ class ClientController extends Controller
             });
         }
 
-        $clients = $query->orderByDesc('created_at')->paginate(20);
+        $clients = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('reseller.clients.index', compact('clients'));
     }

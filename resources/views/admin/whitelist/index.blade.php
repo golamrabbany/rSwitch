@@ -65,6 +65,6 @@
     </div>
 
     @if ($entries->hasPages())
-        <div class="mt-4">{{ $entries->withQueryString()->links() }}</div>
+        <div class="mt-4"><x-list-bar :paginator="$entries" variant="footer" /></div>
     @endif
 </x-admin-layout>

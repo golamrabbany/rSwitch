@@ -75,7 +75,7 @@
 
         @if($dids->hasPages())
             <div class="px-6 py-4 border-t border-gray-100">
-                {{ $dids->links() }}
+                <x-list-bar :paginator="$dids" variant="footer" />
             </div>
         @endif
     </div>

@@ -103,6 +103,6 @@
         </table>
     </div>
     @if($summary->hasPages())
-        <div class="mt-4 flex justify-end">{{ $summary->withQueryString()->links() }}</div>
+        <div class="mt-4 flex justify-end"><x-list-bar :paginator="$summary" variant="footer" /></div>
     @endif
 </x-client-layout>

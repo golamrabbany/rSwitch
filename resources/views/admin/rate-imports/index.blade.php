@@ -93,7 +93,7 @@
         </table>
 
         <div class="border-t border-gray-200 px-4 py-3">
-            {{ $imports->links() }}
+            <x-list-bar :paginator="$imports" variant="footer" />
         </div>
     </div>
 </x-admin-layout>

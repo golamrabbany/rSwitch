@@ -26,7 +26,7 @@ class VoiceFileController extends Controller
             });
         }
 
-        $voiceFiles = $query->orderByDesc('created_at')->paginate(20);
+        $voiceFiles = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $stats = [
             'total' => VoiceFile::ownedBy(auth()->user())->where('status', '!=', 'draft')->count(),

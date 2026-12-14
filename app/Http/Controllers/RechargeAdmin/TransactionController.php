@@ -44,7 +44,7 @@ class TransactionController extends Controller
             $query->where('created_by', $currentUser->id);
         }
 
-        $transactions = $query->orderByDesc('created_at')->paginate(50)->withQueryString();
+        $transactions = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(50))->withQueryString();
 
         // Get users for filter dropdown
         $users = User::whereIn('id', $userIds)

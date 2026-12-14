@@ -115,7 +115,7 @@
 
         @if($transactions->hasPages())
             <div class="px-6 py-4 border-t border-gray-100">
-                {{ $transactions->links() }}
+                <x-list-bar :paginator="$transactions" variant="footer" />
             </div>
         @endif
     </div>

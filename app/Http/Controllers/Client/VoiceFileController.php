@@ -17,7 +17,7 @@ class VoiceFileController extends Controller
             $query->where('status', $request->status);
         }
 
-        $voiceFiles = $query->orderByDesc('created_at')->paginate(20);
+        $voiceFiles = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $baseQuery = VoiceFile::where('user_id', auth()->id());
         $stats = [

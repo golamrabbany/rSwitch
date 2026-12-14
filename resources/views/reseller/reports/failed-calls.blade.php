@@ -122,7 +122,7 @@
 
     @if($records->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $records->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$records" variant="footer" />
         </div>
     @endif
 

@@ -68,7 +68,7 @@ class ReportController extends Controller
 
         $records = $query->with(['user:id,name', 'sipAccount:id,username'])
             ->orderByDesc('call_start')
-            ->paginate(25);
+            ->paginate(\App\Support\PerPage::resolve(25));
 
         $stats = $this->getFilteredStats($dateFrom, $dateTo, $descendantIds, 'ANSWERED', false, $request->filled('user_id') ? (int) $request->user_id : null);
 
@@ -103,7 +103,7 @@ class ReportController extends Controller
 
         $records = $query->with(['user:id,name', 'sipAccount:id,username'])
             ->orderByDesc('call_start')
-            ->paginate(50);
+            ->paginate(\App\Support\PerPage::resolve(50));
 
         $stats = $this->getFilteredStats($dateFrom, $dateTo, $descendantIds, null, true, $request->filled('user_id') ? (int) $request->user_id : null);
 
@@ -145,7 +145,7 @@ class ReportController extends Controller
             ')
             ->groupBy('date')
             ->orderByDesc('date')
-            ->paginate(31);
+            ->paginate(\App\Support\PerPage::resolve(31));
 
         $totals = $totalsQuery->selectRaw('
                 SUM(total_calls) as total_calls,

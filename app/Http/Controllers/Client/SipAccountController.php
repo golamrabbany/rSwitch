@@ -33,7 +33,7 @@ class SipAccountController extends Controller
             });
         }
 
-        $sipAccounts = $query->orderBy('username')->paginate(20);
+        $sipAccounts = $query->orderBy('username')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('client.sip-accounts.index', compact('sipAccounts'));
     }

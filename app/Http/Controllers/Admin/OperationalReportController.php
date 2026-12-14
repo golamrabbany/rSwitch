@@ -184,7 +184,7 @@ class OperationalReportController extends Controller
         $live = $this->liveCallStates();
 
         // Paginate with 100 per page for large lists
-        $calls = $query->orderBy('call_start', 'desc')->paginate(100);
+        $calls = $query->orderBy('call_start', 'desc')->paginate(\App\Support\PerPage::resolve(100));
 
         // Add call_state attribute to each call
         $calls->getCollection()->transform(function ($call) use ($live) {
@@ -361,7 +361,7 @@ class OperationalReportController extends Controller
             $query->where('caller', 'like', $request->caller_id . '%');
         }
 
-        $calls = $query->orderBy('call_start', 'desc')->paginate(50);
+        $calls = $query->orderBy('call_start', 'desc')->paginate(\App\Support\PerPage::resolve(50));
 
         // Stats for the filtered period
         $statsQuery = CallRecord::where('call_flow', 'trunk_to_sip')->where('status', '!=', 'in_progress');
@@ -579,7 +579,7 @@ class OperationalReportController extends Controller
             };
         }
 
-        $calls = $query->orderBy('call_start', 'desc')->paginate(50);
+        $calls = $query->orderBy('call_start', 'desc')->paginate(\App\Support\PerPage::resolve(50));
 
         // Stats for the filtered period
         $statsQuery = CallRecord::where('call_flow', 'sip_to_trunk')->where('status', '!=', 'in_progress');
@@ -869,7 +869,7 @@ class OperationalReportController extends Controller
             $query->where('outgoing_trunk_id', $request->outgoing_trunk_id);
         }
 
-        $calls = $query->orderBy('call_start', 'desc')->paginate(50);
+        $calls = $query->orderBy('call_start', 'desc')->paginate(\App\Support\PerPage::resolve(50));
 
         // Stats
         $statsQuery = CallRecord::where('call_flow', 'trunk_to_trunk');
@@ -943,7 +943,7 @@ class OperationalReportController extends Controller
 
         $records = $query->with(['user:id,name', 'sipAccount:id,username'])
             ->orderByDesc('call_start')
-            ->paginate(50);
+            ->paginate(\App\Support\PerPage::resolve(50));
 
         // Stats
         $statsQuery = CallRecord::query()

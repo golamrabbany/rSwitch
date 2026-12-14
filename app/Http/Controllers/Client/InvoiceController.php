@@ -17,7 +17,7 @@ class InvoiceController extends Controller
             $query->where('status', $request->status);
         }
 
-        $invoices = $query->orderByDesc('created_at')->paginate(20);
+        $invoices = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('client.invoices.index', compact('invoices'));
     }

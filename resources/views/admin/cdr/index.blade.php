@@ -160,15 +160,11 @@
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
         {{-- Summary Bar --}}
         @if($records->total() > 0)
-            <div class="px-4 py-2 bg-gray-50 border-b border-gray-200">
-                <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
-                    Total : {{ number_format($records->total()) }} &middot; Showing {{ $records->firstItem() }}–{{ $records->lastItem() }}
-                    &middot; Answered: {{ number_format($stats['answered_calls']) }} ({{ number_format($asr, 1) }}% ASR)
-                    &middot; Duration: {{ sprintf('%d:%02d:%02d', intdiv($totalDur, 3600), intdiv($totalDur % 3600, 60), $totalDur % 60) }}
-                    &middot; Cost: {{ format_currency($stats['total_cost']) }}
-                </span>
-            </div>
+            <x-list-bar :paginator="$records" title="Call Records">
+                Answered: {{ number_format($stats['answered_calls']) }} ({{ number_format($asr, 1) }}% ASR)
+                &middot; Duration: {{ sprintf('%d:%02d:%02d', intdiv($totalDur, 3600), intdiv($totalDur % 3600, 60), $totalDur % 60) }}
+                &middot; Cost: {{ format_currency($stats['total_cost']) }}
+            </x-list-bar>
         @endif
 
         <table class="w-full text-sm">
@@ -277,7 +273,7 @@
 
     @if($records->hasPages())
         <div class="mt-4 flex justify-end">
-            {{ $records->withQueryString()->onEachSide(1)->links('pagination::simple-tailwind') }}
+            <x-list-bar :paginator="$records" variant="pager" />
         </div>
     @endif
 </x-admin-layout>

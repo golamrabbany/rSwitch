@@ -26,7 +26,7 @@ class WebhookEndpointController extends Controller
             $query->where('active', $request->input('status') === 'active');
         }
 
-        $endpoints = $query->latest()->paginate(20)->withQueryString();
+        $endpoints = $query->latest()->paginate(\App\Support\PerPage::resolve(20))->withQueryString();
 
         return view('admin.webhooks.index', compact('endpoints'));
     }
@@ -70,7 +70,7 @@ class WebhookEndpointController extends Controller
 
         $logs = WebhookLog::where('webhook_endpoint_id', $webhook->id)
             ->latest()
-            ->paginate(20);
+            ->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.webhooks.show', compact('webhook', 'logs'));
     }

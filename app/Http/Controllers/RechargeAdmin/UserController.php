@@ -36,7 +36,7 @@ class UserController extends Controller
             $query->where('status', $status);
         }
 
-        $users = $query->orderBy('name')->paginate(25)->withQueryString();
+        $users = $query->orderBy('name')->paginate(\App\Support\PerPage::resolve(25))->withQueryString();
 
         return view('recharge-admin.users.index', compact('users'));
     }

@@ -25,7 +25,7 @@ class CdrController extends Controller
 
         $records = $query->with(['user:id,name', 'sipAccount:id,username'])
             ->orderByDesc('call_start')
-            ->paginate(50);
+            ->paginate(\App\Support\PerPage::resolve(50));
 
         $stats = $this->getStats($request, $dateFrom, $dateTo, $descendantIds);
 

@@ -16,7 +16,7 @@ class DncController extends Controller
             $query->where('phone_number', 'like', "%{$request->search}%");
         }
 
-        $numbers = $query->orderByDesc('created_at')->paginate(50);
+        $numbers = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(50));
         $totalCount = DncNumber::where('added_by', auth()->id())->count();
 
         return view('client.dnc.index', compact('numbers', 'totalCount'));

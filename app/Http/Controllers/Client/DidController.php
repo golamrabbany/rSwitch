@@ -21,7 +21,7 @@ class DidController extends Controller
             $query->where('number', 'like', "{$request->search}%");
         }
 
-        $dids = $query->orderBy('number')->paginate(20);
+        $dids = $query->orderBy('number')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('client.dids.index', compact('dids'));
     }

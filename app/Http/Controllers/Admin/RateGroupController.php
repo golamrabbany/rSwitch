@@ -28,7 +28,7 @@ class RateGroupController extends Controller
             $query->where('type', $request->type);
         }
 
-        $rateGroups = $query->orderBy('name')->paginate(20);
+        $rateGroups = $query->orderBy('name')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.rate-groups.index', compact('rateGroups'));
     }
@@ -90,7 +90,7 @@ class RateGroupController extends Controller
             $ratesQuery->where('rate_type', $request->rate_type);
         }
 
-        $rates = $ratesQuery->orderBy('prefix')->paginate(50);
+        $rates = $ratesQuery->orderBy('prefix')->paginate(\App\Support\PerPage::resolve(50));
 
         $recentImports = $rateGroup->rateImports()
             ->with('uploader:id,name')

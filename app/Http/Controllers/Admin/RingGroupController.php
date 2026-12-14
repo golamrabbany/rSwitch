@@ -29,7 +29,7 @@ class RingGroupController extends Controller
             });
         }
 
-        $ringGroups = $query->orderBy('name')->paginate(20);
+        $ringGroups = $query->orderBy('name')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.ring-groups.index', compact('ringGroups'));
     }

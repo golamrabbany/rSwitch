@@ -55,12 +55,7 @@
     {{-- Data Table --}}
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
         @if($sipAccounts->total() > 0)
-            <div class="px-4 py-2 bg-gray-50 border-b border-gray-200">
-                <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
-                    SIP Accounts Total : {{ number_format($sipAccounts->total()) }} &middot; Showing {{ $sipAccounts->firstItem() }} to {{ $sipAccounts->lastItem() }}
-                </span>
-            </div>
+            <x-list-bar :paginator="$sipAccounts" title="SIP Accounts" />
         @endif
         <table class="w-full text-sm">
             <thead>
@@ -154,7 +149,7 @@
     </div>
 
     @if($sipAccounts->hasPages())
-        <div class="mt-4 flex justify-end">{{ $sipAccounts->withQueryString()->links() }}</div>
+        <div class="mt-4 flex justify-end"><x-list-bar :paginator="$sipAccounts" variant="pager" /></div>
     @endif
 
     {{-- Add/Edit SIP Account Modal --}}

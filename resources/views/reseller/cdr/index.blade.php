@@ -186,7 +186,7 @@
 
     @if ($records->hasPages())
         <div class="mt-4">
-            {{ $records->withQueryString()->links() }}
+            <x-list-bar :paginator="$records" variant="footer" />
         </div>
     @endif
 </x-reseller-layout>

@@ -34,7 +34,7 @@ class DidController extends Controller
             }
         }
 
-        $dids = $query->orderBy('number')->paginate(25)->withQueryString();
+        $dids = $query->orderBy('number')->paginate(\App\Support\PerPage::resolve(25))->withQueryString();
 
         return view('recharge-admin.dids.index', compact('dids'));
     }

@@ -204,10 +204,7 @@
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
         {{-- Summary Bar --}}
         <div class="px-4 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-            <div class="flex items-center gap-2 text-sm text-gray-600">
-                <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
-                P2P Calls Total : {{ number_format($records->total()) }} &middot; Showing {{ $records->firstItem() ?? 0 }} to {{ $records->lastItem() ?? 0 }}
-            </div>
+            <x-list-bar :paginator="$records" title="P2P Calls" />
         </div>
 
         <div class="overflow-x-auto">
@@ -302,7 +299,7 @@
         {{-- Pagination --}}
         @if ($records->hasPages())
             <div class="px-4 py-3 bg-gray-50 border-t border-gray-200">
-                {{ $records->withQueryString()->links() }}
+                <x-list-bar :paginator="$records" variant="pager" />
             </div>
         @endif
     </div>

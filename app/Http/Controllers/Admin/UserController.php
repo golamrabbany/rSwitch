@@ -39,7 +39,7 @@ class UserController extends Controller
 
         UserListFilters::apply($query, $request->only(UserListFilters::KEYS));
 
-        $users = $query->orderBy('name', 'asc')->paginate(20);
+        $users = $query->orderBy('name', 'asc')->paginate(\App\Support\PerPage::resolve(20));
 
         // KYC stats for client list
         $kycStats = [];

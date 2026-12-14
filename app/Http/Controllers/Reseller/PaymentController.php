@@ -29,7 +29,7 @@ class PaymentController extends Controller
 
         $payments = $query->with('rechargedBy:id,name')
             ->orderByDesc('created_at')
-            ->paginate(30);
+            ->paginate(\App\Support\PerPage::resolve(30));
 
         $stats = Payment::where('user_id', auth()->id())->selectRaw('
             COUNT(*) as total,

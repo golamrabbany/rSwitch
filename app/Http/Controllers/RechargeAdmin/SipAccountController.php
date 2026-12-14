@@ -37,7 +37,7 @@ class SipAccountController extends Controller
             }
         }
 
-        $sipAccounts = $query->orderBy('username')->paginate(25)->withQueryString();
+        $sipAccounts = $query->orderBy('username')->paginate(\App\Support\PerPage::resolve(25))->withQueryString();
 
         return view('recharge-admin.sip-accounts.index', compact('sipAccounts'));
     }

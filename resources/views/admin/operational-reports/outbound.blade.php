@@ -210,10 +210,7 @@
         <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
             {{-- Summary Bar --}}
             <div class="px-4 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                <div class="flex items-center gap-2 text-sm text-gray-600">
-                    <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
-                    Outbound Calls Total : {{ number_format($calls->total()) }} &middot; Showing {{ $calls->firstItem() }} to {{ $calls->lastItem() }}
-                </div>
+                <x-list-bar :paginator="$calls" title="Outbound Calls" />
                 <div class="flex items-center gap-3">
                     <span class="inline-flex items-center gap-1.5 text-xs text-gray-500">
                         <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Answered
@@ -360,7 +357,7 @@
             {{-- Pagination --}}
             @if($calls->hasPages())
                 <div class="px-4 py-3 bg-gray-50 border-t border-gray-200">
-                    {{ $calls->withQueryString()->links() }}
+                    <x-list-bar :paginator="$calls" variant="pager" />
                 </div>
             @endif
         </div>

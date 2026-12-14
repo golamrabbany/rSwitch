@@ -35,7 +35,7 @@ class DidController extends Controller
             });
         }
 
-        $dids = $query->orderByDesc('created_at')->paginate(20);
+        $dids = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $trunks = Trunk::whereIn('direction', ['incoming', 'both'])
             ->orderBy('name')

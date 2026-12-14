@@ -128,7 +128,7 @@
             </div>
 
             @if($numbers->hasPages())
-                <div class="mt-4 flex justify-end">{{ $numbers->withQueryString()->links() }}</div>
+                <div class="mt-4 flex justify-end"><x-list-bar :paginator="$numbers" variant="footer" /></div>
             @endif
         </div>
     </div>

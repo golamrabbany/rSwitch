@@ -87,7 +87,7 @@
         </table>
 
         <div class="border-t border-gray-200 px-4 py-3">
-            {{ $logs->links() }}
+            <x-list-bar :paginator="$logs" variant="footer" />
         </div>
     </div>
 </x-admin-layout>

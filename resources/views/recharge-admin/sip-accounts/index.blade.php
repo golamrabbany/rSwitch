@@ -72,7 +72,7 @@
 
         @if($sipAccounts->hasPages())
             <div class="px-6 py-4 border-t border-gray-100">
-                {{ $sipAccounts->links() }}
+                <x-list-bar :paginator="$sipAccounts" variant="footer" />
             </div>
         @endif
     </div>

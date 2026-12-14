@@ -49,7 +49,7 @@ class CdrController extends Controller
             }
         }
 
-        $calls = $query->orderByDesc('call_start')->paginate(50)->withQueryString();
+        $calls = $query->orderByDesc('call_start')->paginate(\App\Support\PerPage::resolve(50))->withQueryString();
 
         // Stats from cdr_summary_daily
         $stats = DB::table('cdr_summary_daily')

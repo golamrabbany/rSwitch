@@ -33,7 +33,7 @@ class AuditLogController extends Controller
             $query->where('created_at', '<=', $request->date_to . ' 23:59:59');
         }
 
-        $logs = $query->orderBy('created_at', 'desc')->paginate(30);
+        $logs = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(30));
 
         $users = User::orderBy('name')->get(['id', 'name', 'email']);
 

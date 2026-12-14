@@ -39,7 +39,7 @@ class TariffController extends Controller
             });
         }
 
-        $rates = $query->orderBy('prefix')->paginate(25);
+        $rates = $query->orderBy('prefix')->paginate(\App\Support\PerPage::resolve(25));
 
         return view('reseller.tariffs.base-tariff', compact('baseTariff', 'rates'));
     }
@@ -130,7 +130,7 @@ class TariffController extends Controller
             $query->where('name', 'like', '%' . $request->search . '%');
         }
 
-        $rateGroups = $query->latest()->paginate(20);
+        $rateGroups = $query->latest()->paginate(\App\Support\PerPage::resolve(20));
 
         return view('reseller.tariffs.index', compact('rateGroups'));
     }
@@ -163,7 +163,7 @@ class TariffController extends Controller
             });
         }
 
-        $rates = $query->orderBy('status')->orderBy('prefix')->paginate(25);
+        $rates = $query->orderBy('status')->orderBy('prefix')->paginate(\App\Support\PerPage::resolve(25));
 
         $isBaseTariff = $tariff->id === $user->rate_group_id;
 

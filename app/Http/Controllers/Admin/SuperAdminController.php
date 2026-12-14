@@ -32,7 +32,7 @@ class SuperAdminController extends Controller
             $query->where('status', $request->status);
         }
 
-        $superAdmins = $query->orderBy('created_at', 'desc')->paginate(20);
+        $superAdmins = $query->orderBy('created_at', 'desc')->paginate(\App\Support\PerPage::resolve(20));
 
         return view('admin.super-admins.index', compact('superAdmins'));
     }

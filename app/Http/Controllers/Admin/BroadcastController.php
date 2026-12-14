@@ -25,7 +25,7 @@ class BroadcastController extends Controller
             $query->where('name', 'like', "%{$request->search}%");
         }
 
-        $broadcasts = $query->orderByDesc('created_at')->paginate(20);
+        $broadcasts = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(20));
 
         $baseQuery = Broadcast::ownedBy(auth()->user());
         $stats = [
@@ -228,7 +228,7 @@ class BroadcastController extends Controller
 
     public function results(Broadcast $broadcast)
     {
-        $results = $broadcast->numbers()->orderByDesc('updated_at')->paginate(50);
+        $results = $broadcast->numbers()->orderByDesc('updated_at')->paginate(\App\Support\PerPage::resolve(50));
 
         // Stats
         $statsRow = $broadcast->numbers()

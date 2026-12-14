@@ -37,7 +37,7 @@ class TransferLogController extends Controller
             });
         }
 
-        $logs = $query->orderByDesc('created_at')->paginate(30)->withQueryString();
+        $logs = $query->orderByDesc('created_at')->paginate(\App\Support\PerPage::resolve(30))->withQueryString();
 
         $users = User::orderBy('name')->get(['id', 'name']);
         $types = TransferLog::select('transfer_type')->distinct()->pluck('transfer_type');

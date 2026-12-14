@@ -34,7 +34,7 @@ class KycController extends Controller
             });
         }
 
-        $profiles = $query->orderByDesc('submitted_at')->paginate(20);
+        $profiles = $query->orderByDesc('submitted_at')->paginate(\App\Support\PerPage::resolve(20));
 
         // Get stats
         $stats = [
