@@ -62,7 +62,7 @@
                         @enderror
                     </div>
 
-                    @include('admin.balance.partials.external-payment-fields', ['class' => 'mb-6'])
+                    @include('admin.balance.partials.payment-source', ['class' => 'mb-6'])
 
                     <!-- Reason (MANDATORY) -->
                     <div class="mb-6">

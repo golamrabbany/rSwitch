@@ -234,32 +234,13 @@
                                 </div>
                             </div>
 
-                            <div class="form-group">
-                                <label for="source" class="form-label">Source</label>
-                                <select id="source" name="source" class="form-input">
-                                    <option value="">Select source...</option>
-                                    <option value="cash" {{ old('source') === 'cash' ? 'selected' : '' }}>Cash</option>
-                                    <option value="bank_transfer" {{ old('source') === 'bank_transfer' ? 'selected' : '' }}>Bank Transfer</option>
-                                    <option value="bkash" {{ old('source') === 'bkash' ? 'selected' : '' }}>bKash</option>
-                                    <option value="nagad" {{ old('source') === 'nagad' ? 'selected' : '' }}>Nagad</option>
-                                    <option value="rocket" {{ old('source') === 'rocket' ? 'selected' : '' }}>Rocket</option>
-                                    <option value="stripe" {{ old('source') === 'stripe' ? 'selected' : '' }}>Stripe</option>
-                                    <option value="paypal" {{ old('source') === 'paypal' ? 'selected' : '' }}>PayPal</option>
-                                    <option value="promotional" {{ old('source') === 'promotional' ? 'selected' : '' }}>Promotional</option>
-                                    <option value="refund" {{ old('source') === 'refund' ? 'selected' : '' }}>Refund</option>
-                                    <option value="correction" {{ old('source') === 'correction' ? 'selected' : '' }}>Correction</option>
-                                    <option value="other" {{ old('source') === 'other' ? 'selected' : '' }}>Other</option>
-                                </select>
-                                <p class="form-hint">Payment method or reason category</p>
-                                <x-input-error :messages="$errors->get('source')" class="mt-2" />
+                            <div class="md:col-span-2">
+                                @include('admin.balance.partials.payment-source', ['class' => ''])
                             </div>
 
-                            @include('admin.balance.partials.external-payment-fields', ['class' => 'form-group'])
-
-                            <div class="form-group">
+                            <div class="form-group md:col-span-2">
                                 <label for="remarks" class="form-label">Remarks</label>
-                                <input type="text" id="remarks" name="remarks" value="{{ old('remarks') }}" class="form-input" placeholder="e.g., TXN-12345, Receipt #789">
-                                <p class="form-hint">Reference number or short note</p>
+                                <input type="text" id="remarks" name="remarks" value="{{ old('remarks') }}" class="form-input" placeholder="Short note for the statement">
                                 <x-input-error :messages="$errors->get('remarks')" class="mt-2" />
                             </div>
 
@@ -361,37 +342,6 @@
                                 <span class="badge badge-danger">Debit</span>
                             </div>
                             <p class="text-xs text-gray-500">Remove funds from balance. Use for corrections, chargebacks, or manual deductions.</p>
-                        </div>
-                    </div>
-                </div>
-
-                {{-- Payment Sources --}}
-                <div class="detail-card">
-                    <div class="detail-card-header">
-                        <h3 class="detail-card-title">Payment Sources</h3>
-                    </div>
-                    <div class="detail-card-body">
-                        <div class="space-y-2 text-sm">
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Cash</span>
-                                <span class="text-xs text-gray-500">In-person</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Bank Transfer</span>
-                                <span class="text-xs text-gray-500">Wire/NEFT</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">bKash / Nagad / Rocket</span>
-                                <span class="text-xs text-gray-500">MFS</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Stripe / PayPal</span>
-                                <span class="text-xs text-gray-500">Online</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1">
-                                <span class="text-gray-700">Promotional</span>
-                                <span class="text-xs text-gray-500">Bonus</span>
-                            </div>
                         </div>
                     </div>
                 </div>

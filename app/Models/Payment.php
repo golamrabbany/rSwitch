@@ -15,7 +15,7 @@ class Payment extends Model
         'gateway_transaction_id', 'gateway_response',
         'recharged_by', 'notes', 'status', 'completed_at',
         'transaction_id', 'reseller_transaction_id', 'invoice_id',
-        'paid_at', 'payment_reference',
+        'paid_at', 'payment_reference', 'payer_account',
     ];
 
     protected function casts(): array

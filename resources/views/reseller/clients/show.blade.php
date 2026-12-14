@@ -1,7 +1,7 @@
 <x-reseller-layout>
     <x-slot name="header">{{ $client->name }}</x-slot>
 
-    <div x-data="{ sipModal: false, topupModal: {{ $errors->hasAny(['amount', 'paid_at', 'payment_reference']) ? 'true' : 'false' }} }" x-cloak>
+    <div x-data="{ sipModal: false, topupModal: {{ $errors->hasAny(['amount', 'source', 'paid_at', 'payment_reference', 'payer_account']) ? 'true' : 'false' }} }" x-cloak>
 
     {{-- Page Header --}}
     <div class="page-header-row">
@@ -726,35 +726,14 @@
                         <div class="px-6 py-5 space-y-4">
                             <div>
                                 <label class="form-label">Amount ({{ currency_symbol() }})</label>
-                                <input type="number" name="amount" required step="0.01" min="0.01" max="{{ auth()->user()->balance > 0 ? auth()->user()->balance : 0 }}" placeholder="0.00" class="form-input font-mono text-lg" {{ auth()->user()->balance <= 0 ? 'disabled' : '' }}>
-                                <p class="text-xs text-gray-400 mt-1">Amount will be deducted from your balance and credited to client</p>
+                                <input type="number" name="amount" value="{{ old('amount') }}" required step="0.01" min="0.01" max="{{ auth()->user()->balance > 0 ? auth()->user()->balance : 0 }}" placeholder="0.00" class="form-input font-mono text-lg" {{ auth()->user()->balance <= 0 ? 'disabled' : '' }}>
+                                <p class="text-xs text-gray-400 mt-1">Taken from your balance and credited to the client</p>
+                                @error('amount')<p class="text-sm text-red-600 mt-1">{{ $message }}</p>@enderror
                             </div>
-                            <div class="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label class="form-label">Source</label>
-                                    <select name="source" class="form-input">
-                                        <option value="">Select source...</option>
-                                        <option value="cash">Cash</option>
-                                        <option value="bank_transfer">Bank Transfer</option>
-                                        <option value="bkash">bKash</option>
-                                        <option value="nagad">Nagad</option>
-                                        <option value="rocket">Rocket</option>
-                                        <option value="upay">Upay</option>
-                                        <option value="credit_card">Credit Card</option>
-                                        <option value="other">Other</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="form-label">Remarks</label>
-                                    <input type="text" name="remarks" placeholder="e.g., TXN-12345" class="form-input">
-                                    <p class="text-xs text-gray-400 mt-1">Reference number or short note</p>
-                                </div>
-                            </div>
-                            @include('admin.balance.partials.external-payment-fields', ['creditOnly' => true, 'class' => ''])
-                            @error('amount')<p class="text-sm text-red-600">{{ $message }}</p>@enderror
+                            @include('admin.balance.partials.payment-source', ['creditOnly' => true, 'withAdjustments' => false, 'class' => ''])
                             <div>
-                                <label class="form-label">Notes</label>
-                                <textarea name="notes" rows="2" placeholder="Additional details (optional)" class="form-input"></textarea>
+                                <label class="form-label">Remarks <span class="font-normal text-gray-400">(optional)</span></label>
+                                <input type="text" name="remarks" value="{{ old('remarks') }}" placeholder="Short note for the statement" class="form-input">
                             </div>
                         </div>
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Support\ExternalPayment;
+use App\Support\PaymentSources;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
@@ -36,7 +37,7 @@ class BalanceController extends Controller
             'user_id' => ['required', 'exists:users,id'],
             'operation' => ['required', Rule::in(['credit', 'debit'])],
             'amount' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
-            'source' => ['nullable', 'string', 'max:50'],
+            'source' => ['required', Rule::in(PaymentSources::keys())],
             'remarks' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:500'],
             'adjust_reseller' => ['nullable', 'boolean'],

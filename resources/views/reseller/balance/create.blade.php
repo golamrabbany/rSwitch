@@ -188,26 +188,12 @@
                                 </div>
                             </div>
 
-                            <div class="form-group">
-                                <label for="source" class="form-label">Source</label>
-                                <select id="source" name="source" class="form-input">
-                                    <option value="">Select source...</option>
-                                    <option value="cash" {{ old('source') === 'cash' ? 'selected' : '' }}>Cash</option>
-                                    <option value="bank_transfer" {{ old('source') === 'bank_transfer' ? 'selected' : '' }}>Bank Transfer</option>
-                                    <option value="bkash" {{ old('source') === 'bkash' ? 'selected' : '' }}>bKash</option>
-                                    <option value="nagad" {{ old('source') === 'nagad' ? 'selected' : '' }}>Nagad</option>
-                                    <option value="rocket" {{ old('source') === 'rocket' ? 'selected' : '' }}>Rocket</option>
-                                    <option value="other" {{ old('source') === 'other' ? 'selected' : '' }}>Other</option>
-                                </select>
-                                <p class="form-hint">Payment method received</p>
-                                <x-input-error :messages="$errors->get('source')" class="mt-2" />
-                            </div>
-
                             <div class="md:col-span-2">
-                                @include('admin.balance.partials.external-payment-fields', ['creditOnly' => true, 'class' => ''])
+                                @include('admin.balance.partials.payment-source', ['creditOnly' => true, 'withAdjustments' => false, 'class' => ''])
                             </div>
 
-                            <div class="form-group">
+
+                            <div class="form-group md:col-span-2">
                                 <label for="remarks" class="form-label">Remarks</label>
                                 <input type="text" id="remarks" name="remarks" value="{{ old('remarks') }}" class="form-input" placeholder="e.g., TXN-12345">
                                 <p class="form-hint">Reference number or short note</p>
@@ -273,37 +259,6 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                                 </svg>
                                 <span>View in transaction history</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {{-- Payment Sources --}}
-                <div class="detail-card">
-                    <div class="detail-card-header">
-                        <h3 class="detail-card-title">Payment Sources</h3>
-                    </div>
-                    <div class="detail-card-body">
-                        <div class="space-y-2 text-sm">
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Cash</span>
-                                <span class="text-xs text-gray-500">In-person</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Bank Transfer</span>
-                                <span class="text-xs text-gray-500">Wire/NEFT</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">bKash</span>
-                                <span class="text-xs text-gray-500">Mobile</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1 border-b border-gray-100">
-                                <span class="text-gray-700">Nagad</span>
-                                <span class="text-xs text-gray-500">Mobile</span>
-                            </div>
-                            <div class="flex justify-between items-center py-1">
-                                <span class="text-gray-700">Rocket</span>
-                                <span class="text-xs text-gray-500">Mobile</span>
                             </div>
                         </div>
                     </div>

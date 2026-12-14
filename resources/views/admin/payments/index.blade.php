@@ -163,7 +163,7 @@
                             </span>
                             @php $txnSource = $payment->transaction?->source; @endphp
                             @if($txnSource && $txnSource !== $payment->payment_method)
-                                <div class="text-xs text-gray-500 mt-0.5">{{ ucfirst(str_replace('_', ' ', $txnSource)) }}</div>
+                                <div class="text-xs text-gray-500 mt-0.5">{{ \App\Support\PaymentSources::label($txnSource) }}@if($payment->payer_account) · <span class="font-mono">{{ $payment->payer_account }}</span>@endif</div>
                             @endif
                             @if($payment->payment_reference)
                                 <div class="text-xs text-gray-700 font-mono mt-0.5" title="Transaction ID">{{ $payment->payment_reference }}</div>

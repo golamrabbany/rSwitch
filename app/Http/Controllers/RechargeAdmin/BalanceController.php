@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
 use App\Support\ExternalPayment;
+use App\Support\PaymentSources;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
@@ -41,6 +42,7 @@ class BalanceController extends Controller
             'user_id' => ['required', 'exists:users,id'],
             'operation' => ['required', Rule::in(['credit', 'debit'])],
             'amount' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
+            'source' => ['required', Rule::in(PaymentSources::keys())],
             'reason' => ['required', 'string', 'min:5', 'max:500'], // MANDATORY
         ] + ExternalPayment::rules());
 
@@ -63,7 +65,7 @@ class BalanceController extends Controller
                     referenceType: 'recharge_admin',
                     description: "Recharge by " . auth()->user()->name,
                     createdBy: auth()->id(),
-                    source: 'recharge_admin',
+                    source: $validated['source'],
                     remarks: $validated['reason'],
                 );
 
@@ -90,7 +92,7 @@ class BalanceController extends Controller
                 referenceType: 'recharge_admin',
                 description: "Adjustment by " . auth()->user()->name,
                 createdBy: auth()->id(),
-                source: 'recharge_admin',
+                source: $validated['source'],
                 remarks: $validated['reason'],
             );
         }

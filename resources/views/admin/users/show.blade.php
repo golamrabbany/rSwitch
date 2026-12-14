@@ -52,7 +52,7 @@
             </div>
 
             {{-- Right: Actions --}}
-            <div class="flex items-center gap-3" x-data="{ balanceModalOpen: {{ $errors->hasAny(['amount', 'source', 'operation', 'paid_at', 'payment_reference']) ? 'true' : 'false' }} }">
+            <div class="flex items-center gap-3" x-data="{ balanceModalOpen: {{ $errors->hasAny(['amount', 'source', 'operation', 'paid_at', 'payment_reference', 'payer_account']) ? 'true' : 'false' }} }">
                 @if($isReseller || $isClient)
                     <button type="button" @click="balanceModalOpen = true" class="btn-secondary">
                         <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -76,7 +76,7 @@
 
                         {{-- Modal Content --}}
                         <div class="flex min-h-full items-center justify-center p-4">
-                            <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl"
+                            <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-4xl"
                                  x-transition:enter="ease-out duration-300"
                                  x-transition:enter-start="opacity-0 scale-95"
                                  x-transition:enter-end="opacity-100 scale-100"
@@ -107,109 +107,73 @@
 
                                 {{-- Modal Body --}}
                                 <div class="p-6">
-                                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                                         {{-- Left: Adjustment Form --}}
-                                        <div>
-                                            {{-- Current Balance Card --}}
-                                            <div class="p-4 rounded-xl mb-6 {{ $user->balance >= 0 ? 'bg-indigo-50 border border-indigo-200' : 'bg-red-50 border border-red-200' }}">
-                                                <div class="flex items-center justify-between">
-                                                    <span class="text-sm font-medium {{ $user->balance >= 0 ? 'text-indigo-700' : 'text-red-700' }}">Current Balance</span>
-                                                    <span class="text-2xl font-bold {{ $user->balance >= 0 ? 'text-indigo-700' : 'text-red-700' }}">{{ format_currency($user->balance) }}</span>
-                                                </div>
-                                            </div>
-
-                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: @js(old('operation') === 'debit' ? 'debit' : 'credit') }">
+                                        <div class="lg:col-span-2">
+                                            <form method="POST" action="{{ route('admin.users.adjust-balance', $user) }}" x-data="{ operation: @js(old('operation') === 'debit' ? 'debit' : 'credit') }" class="space-y-4">
                                                 @csrf
-                                                {{-- Operation Toggle --}}
-                                                <div class="form-group mb-4">
-                                                    <label class="form-label">Operation</label>
-                                                    <div class="grid grid-cols-2 gap-3">
-                                                        <label class="relative cursor-pointer">
-                                                            <input type="radio" name="operation" value="credit" x-model="operation" class="sr-only peer">
-                                                            <div class="p-3 rounded-lg border-2 text-center transition-all peer-checked:border-indigo-500 peer-checked:bg-indigo-50 border-gray-200 hover:border-gray-300">
-                                                                <svg class="w-6 h-6 mx-auto mb-1" :class="operation === 'credit' ? 'text-indigo-600' : 'text-gray-400'" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
-                                                                </svg>
-                                                                <span class="text-sm font-medium" :class="operation === 'credit' ? 'text-indigo-700' : 'text-gray-600'">Credit</span>
-                                                            </div>
+
+                                                {{-- Balance + operation --}}
+                                                <div class="flex items-center justify-between gap-4 rounded-xl px-4 py-3 {{ $user->balance >= 0 ? 'bg-indigo-50 border border-indigo-100' : 'bg-red-50 border border-red-100' }}">
+                                                    <div>
+                                                        <div class="text-xs font-medium uppercase tracking-wide {{ $user->balance >= 0 ? 'text-indigo-500' : 'text-red-500' }}">Current balance</div>
+                                                        <div class="text-xl font-bold tabular-nums {{ $user->balance >= 0 ? 'text-indigo-700' : 'text-red-700' }}">{{ format_currency($user->balance) }}</div>
+                                                    </div>
+                                                    <div class="inline-flex rounded-lg bg-white p-1 border border-gray-200">
+                                                        <label class="cursor-pointer">
+                                                            <input type="radio" name="operation" value="credit" x-model="operation" class="sr-only">
+                                                            <span class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+                                                                  :class="operation === 'credit' ? 'bg-indigo-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'">
+                                                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v12m6-6H6"/></svg>
+                                                                Credit
+                                                            </span>
                                                         </label>
-                                                        <label class="relative cursor-pointer">
-                                                            <input type="radio" name="operation" value="debit" x-model="operation" class="sr-only peer">
-                                                            <div class="p-3 rounded-lg border-2 text-center transition-all peer-checked:border-red-500 peer-checked:bg-red-50 border-gray-200 hover:border-gray-300">
-                                                                <svg class="w-6 h-6 mx-auto mb-1" :class="operation === 'debit' ? 'text-red-600' : 'text-gray-400'" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/>
-                                                                </svg>
-                                                                <span class="text-sm font-medium" :class="operation === 'debit' ? 'text-red-700' : 'text-gray-600'">Debit</span>
-                                                            </div>
+                                                        <label class="cursor-pointer">
+                                                            <input type="radio" name="operation" value="debit" x-model="operation" class="sr-only">
+                                                            <span class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+                                                                  :class="operation === 'debit' ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'">
+                                                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 12H6"/></svg>
+                                                                Debit
+                                                            </span>
                                                         </label>
                                                     </div>
                                                 </div>
 
                                                 {{-- Amount --}}
-                                                <div class="form-group mb-4">
+                                                <div>
                                                     <label for="amount" class="form-label">Amount</label>
                                                     <div class="relative">
                                                         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">{{ currency_symbol() }}</span>
-                                                        <input type="number" id="amount" name="amount" value="{{ old('amount') }}" step="0.01" min="0.01" max="999999.99" required class="form-input pl-8 text-lg font-semibold" placeholder="0.00">
+                                                        <input type="number" id="amount" name="amount" value="{{ old('amount') }}" step="0.01" min="0.01" max="999999.99" required class="form-input pl-8 text-lg font-semibold tabular-nums" placeholder="0.00">
                                                     </div>
+                                                    <x-input-error :messages="$errors->get('amount')" class="mt-1" />
                                                 </div>
 
-                                                {{-- Source --}}
-                                                <div class="form-group mb-4">
-                                                    <label for="source" class="form-label">Source</label>
-                                                    <select id="source" name="source" required class="form-input" x-init="$el.value = @js(old('source', ''))">
-                                                        <option value="">Select Source</option>
-                                                        <optgroup label="Payment Gateways">
-                                                            <option value="stripe">Stripe</option>
-                                                            <option value="paypal">PayPal</option>
-                                                            <option value="wise">Wise</option>
-                                                            <option value="payoneer">Payoneer</option>
-                                                        </optgroup>
-                                                        <optgroup label="Bank Transfer">
-                                                            <option value="bank_transfer">Bank Transfer</option>
-                                                            <option value="wire_transfer">Wire Transfer</option>
-                                                        </optgroup>
-                                                        <optgroup label="Other">
-                                                            <option value="cash">Cash</option>
-                                                            <option value="cheque">Cheque</option>
-                                                            <option value="crypto">Cryptocurrency</option>
-                                                            <option value="bkash">bKash</option>
-                                                            <option value="nagad">Nagad</option>
-                                                            <option value="adjustment">Manual Adjustment</option>
-                                                            <option value="refund">Refund</option>
-                                                            <option value="bonus">Bonus/Promotion</option>
-                                                            <option value="other">Other</option>
-                                                        </optgroup>
-                                                    </select>
-                                                </div>
+                                                @include('admin.balance.partials.payment-source', ['class' => ''])
 
                                                 {{-- Also adjust parent reseller --}}
                                                 @if($user->isClient() && $user->parent && $user->parent->isReseller())
-                                                    <div class="form-group mb-4">
-                                                        <div class="flex items-start gap-3 p-3 rounded-lg border border-amber-200 bg-amber-50">
-                                                            <input type="checkbox" name="adjust_reseller" value="1" id="adjustReseller"
-                                                                   class="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
-                                                            <label for="adjustReseller" class="text-sm">
-                                                                <span class="font-medium text-gray-900" x-text="operation === 'credit' ? 'Also credit parent reseller' : 'Also debit parent reseller'"></span>
-                                                                <span class="block text-gray-500 mt-0.5">{{ $user->parent->name }} — same amount will be applied</span>
-                                                            </label>
-                                                        </div>
-                                                    </div>
+                                                    <label for="adjustReseller" class="flex items-start gap-2.5 cursor-pointer rounded-lg border border-gray-200 px-3 py-2.5 hover:bg-gray-50">
+                                                        <input type="checkbox" name="adjust_reseller" value="1" id="adjustReseller" @checked(old('adjust_reseller'))
+                                                               class="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                                                        <span class="text-sm">
+                                                            <span class="font-medium text-gray-900" x-text="operation === 'credit' ? 'Also credit the reseller' : 'Also debit the reseller'"></span>
+                                                            <span class="text-gray-500"> · {{ $user->parent->name }}, same amount</span>
+                                                        </span>
+                                                    </label>
                                                 @endif
 
-                                                @include('admin.balance.partials.external-payment-fields')
-
                                                 {{-- Remarks --}}
-                                                <div class="form-group mb-6">
-                                                    <label for="remarks" class="form-label">Remarks (Optional)</label>
-                                                    <textarea id="remarks" name="remarks" rows="2" class="form-input" placeholder="Transaction reference, notes..."></textarea>
+                                                <div>
+                                                    <label for="remarks" class="form-label">Remarks <span class="font-normal text-gray-400">(optional)</span></label>
+                                                    <input type="text" id="remarks" name="remarks" value="{{ old('remarks') }}" maxlength="1000" class="form-input" placeholder="Note for the statement">
                                                 </div>
 
                                                 {{-- Submit --}}
-                                                <button type="submit" class="w-full py-3 px-4 rounded-lg font-semibold text-white transition-colors"
+                                                <button type="submit" class="w-full py-2.5 px-4 rounded-lg font-semibold text-white transition-colors"
                                                         :class="operation === 'credit' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-red-600 hover:bg-red-700'">
-                                                    <span x-show="operation === 'credit'">Add Credit</span>
-                                                    <span x-show="operation === 'debit'">Deduct Balance</span>
+                                                    <span x-show="operation === 'credit'">Add credit</span>
+                                                    <span x-show="operation === 'debit'" x-cloak>Deduct balance</span>
                                                 </button>
                                             </form>
                                         </div>
@@ -236,22 +200,21 @@
                                                                 <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Date</th>
                                                                 <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Source</th>
                                                                 <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Amount</th>
-                                                                <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Balance</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody class="divide-y divide-gray-100">
                                                             @foreach($recentTransactions as $txn)
                                                                 <tr class="hover:bg-gray-50" title="{{ $txn->remarks }}">
-                                                                    <td class="px-3 py-2 text-xs text-gray-500">{{ $txn->created_at->format('M d, H:i') }}</td>
+                                                                    <td class="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">{{ $txn->created_at->format('M d') }}<div class="text-gray-400">{{ $txn->created_at->format('H:i') }}</div></td>
                                                                     <td class="px-3 py-2">
                                                                         <span class="text-xs px-1.5 py-0.5 rounded {{ $txn->type === 'topup' ? 'bg-indigo-100 text-indigo-700' : ($txn->type === 'call_charge' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-700') }}">
-                                                                            {{ $txn->source ? ucfirst(str_replace('_', ' ', $txn->source)) : ucfirst(str_replace('_', ' ', $txn->type)) }}
+                                                                            {{ $txn->source ? \App\Support\PaymentSources::label($txn->source) : ucfirst(str_replace('_', ' ', $txn->type)) }}
                                                                         </span>
                                                                     </td>
-                                                                    <td class="px-3 py-2 text-right font-mono text-xs {{ $txn->amount >= 0 ? 'text-indigo-600' : 'text-red-600' }}">
-                                                                        {{ $txn->amount >= 0 ? '+' : '' }}{{ format_currency(abs($txn->amount)) }}
+                                                                    <td class="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+                                                                        <span class="{{ $txn->amount >= 0 ? 'text-indigo-600' : 'text-red-600' }}">{{ $txn->amount >= 0 ? '+' : '−' }}{{ format_currency(abs($txn->amount)) }}</span>
+                                                                        <div class="text-gray-400" title="Balance after">{{ format_currency($txn->balance_after) }}</div>
                                                                     </td>
-                                                                    <td class="px-3 py-2 text-right font-mono text-xs text-gray-600">{{ format_currency($txn->balance_after) }}</td>
                                                                 </tr>
                                                             @endforeach
                                                         </tbody>

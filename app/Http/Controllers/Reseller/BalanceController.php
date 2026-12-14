@@ -7,6 +7,8 @@ use App\Models\Payment;
 use App\Exceptions\Billing\InsufficientBalanceException;
 use Illuminate\Support\Facades\DB;
 use App\Support\ExternalPayment;
+use App\Support\PaymentSources;
+use Illuminate\Validation\Rule;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
@@ -33,7 +35,7 @@ class BalanceController extends Controller
         $validated = $request->validate([
             'user_id' => ['required', 'exists:users,id'],
             'amount' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
-            'source' => ['nullable', 'string', 'max:50'],
+            'source' => ['required', Rule::in(PaymentSources::keys(false))],
             'remarks' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:500'],
         ] + ExternalPayment::rules());

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Support\ExternalPayment;
+use App\Support\PaymentSources;
 use App\Models\RateGroup;
 use App\Models\Transaction;
 use App\Models\User;
@@ -251,7 +252,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'operation' => ['required', 'in:credit,debit'],
             'amount' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
-            'source' => ['required', 'string', 'max:50'],
+            'source' => ['required', Rule::in(PaymentSources::keys())],
             'remarks' => ['nullable', 'string', 'max:1000'],
             'adjust_reseller' => ['nullable', 'boolean'],
         ] + ExternalPayment::rules());
