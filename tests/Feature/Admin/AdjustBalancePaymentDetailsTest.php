@@ -231,16 +231,22 @@ class AdjustBalancePaymentDetailsTest extends TestCase
         $this->assertSame(0, Transaction::count());
     }
 
-    public function test_reseller_sees_no_details_of_another_resellers_payment(): void
+    public function test_reseller_cannot_probe_another_resellers_references(): void
     {
         $otherReseller = User::factory()->reseller()->create();
         $otherClient = User::factory()->create(['role' => 'client', 'parent_id' => $otherReseller->id]);
         Payment::create(['user_id' => $otherClient->id, 'amount' => 1, 'currency' => 'USD', 'payment_method' => 'manual_admin',
             'status' => 'completed', 'completed_at' => now(), 'payment_reference' => 'SHARED-9']);
 
-        $this->transfer(['payment_reference' => 'SHARED-9'])
-            ->assertSessionHasErrors(['payment_reference' => 'Transaction SHARED-9 is already recorded. Check it is not the same payment.']);
-        $this->assertSame('500.0000', (string) $this->reseller->fresh()->balance);
+        // Another reseller's reference is invisible: no refusal, so nothing leaks.
+        $this->transfer(['payment_reference' => 'SHARED-9'])->assertSessionHasNoErrors();
+        $this->assertSame('460.0000', (string) $this->reseller->fresh()->balance);
+
+        // Its own earlier reference is still refused.
+        $this->actingAs($this->reseller)->post(route('reseller.balance.store'), [
+            'user_id' => $this->client->id, 'amount' => 1, 'payment_reference' => 'SHARED-9',
+        ])->assertSessionHasErrors('payment_reference');
+        $this->assertSame('460.0000', (string) $this->reseller->fresh()->balance);
     }
 
     public function test_reseller_pages_have_the_fields(): void

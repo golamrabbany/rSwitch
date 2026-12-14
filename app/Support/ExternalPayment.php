@@ -9,8 +9,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * Adjust Balance (credit): a payment the client made outside the system —
  * when they paid and the bank/wallet transaction reference.
- * Both optional; a reference already recorded (any method) is refused, since
- * that is almost always the same payment entered twice.
+ * Both optional; a reference already recorded (any method, within what the
+ * actor can see) is refused, since that is almost always the same payment twice.
  */
 class ExternalPayment
 {
@@ -46,15 +46,15 @@ class ExternalPayment
         $ref = $ref === '' ? null : $ref;
 
         if ($ref !== null) {
-            $dup = Payment::where('payment_reference', $ref)->where('status', 'completed')->first();
+            // Only payments the actor can see: the check never tells a reseller
+            // whether a reference exists in someone else's accounts.
+            $dup = Payment::where('payment_reference', $ref)->where('status', 'completed')
+                ->when($actor && !$actor->isSuperAdmin(), fn ($q) => $q->whereIn('user_id', User::visibleTo($actor)->select('users.id')))
+                ->first();
             if ($dup) {
-                // Details only for someone who may see that account (no cross-tenant leak).
-                $visible = $actor === null || $actor->isSuperAdmin() || ($dup->user && $actor->canManage($dup->user));
                 throw ValidationException::withMessages([
-                    'payment_reference' => $visible
-                        ? "Transaction {$ref} is already recorded (payment #{$dup->id}, "
-                            . $dup->created_at?->format('d M Y H:i') . '). Check it is not the same payment.'
-                        : "Transaction {$ref} is already recorded. Check it is not the same payment.",
+                    'payment_reference' => "Transaction {$ref} is already recorded (payment #{$dup->id}, "
+                        . $dup->created_at?->format('d M Y H:i') . '). Check it is not the same payment.',
                 ]);
             }
         }
