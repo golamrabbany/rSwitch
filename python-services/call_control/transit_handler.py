@@ -18,6 +18,7 @@ import uuid as uuid_lib
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from call_control import channel_limit
 from call_control.connection import CallConnection
 from call_control.dialstring import trunk
 
@@ -79,7 +80,16 @@ class TransitCallHandler:
             await agi.verbose(f"rSwitch: No transit route for {extension}")
             return False
 
-        primary = routes[0]
+        # Concurrent call limit of the trunk (trunks.max_channels): the first
+        # route whose trunk has room; every trunk full = no transit route.
+        mode = channel_limit.get_mode(session, key=channel_limit.TRUNK_SETTING)
+        primary = await channel_limit.pick_trunk(agi, routes, mode)
+        if primary is None:
+            await agi.verbose(f"rSwitch: every transit trunk for {extension} is full")
+            return False
+        if mode in ("log", "enforce"):
+            await agi.set_variable("rswitch_trunk_slot", str(int(primary.tid)))
+        routes = [primary] + [r for r in routes if r.tid != primary.tid]
 
         # 2. Apply dial manipulation
         dial_number = extension

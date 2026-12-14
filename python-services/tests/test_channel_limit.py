@@ -387,3 +387,61 @@ def test_trunk_channel_limit_reject_is_busy_too():
         flows._outbound = orig
     assert ("hangup", "USER_BUSY") in conn.executed
     assert "answer" not in conn.apps()
+
+
+# --- transit: trunk to trunk -----------------------------------------------------
+
+class TransitSession:
+    """Answers the mode query and the route query; records any INSERT."""
+
+    def __init__(self, mode, routes):
+        self.mode, self.routes, self.inserts = mode, routes, 0
+
+    def execute(self, stmt, params=None):
+        sql = str(stmt)
+        s = self
+        if "INSERT" in sql:
+            self.inserts += 1
+
+        class R:
+            def scalar(self_inner):
+                return s.mode
+
+            def fetchall(self_inner):
+                return s.routes
+        return R()
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+class TransitConn(SlotConn):
+    async def verbose(self, msg, level=1):
+        pass
+
+
+def transit_route(tid, max_channels):
+    return SimpleNamespace(tid=tid, trunk_max_channels=max_channels, prefix="880", priority=1, weight=1,
+                           remove_prefix=None, add_prefix=None, tech_prefix=None, trunk_name="T",
+                           cli_mode=None, cli_override_number=None, id=1, trunk_id=tid)
+
+
+def test_transit_full_trunk_means_no_route():
+    from call_control.transit_handler import TransitCallHandler
+    session = TransitSession("enforce", [transit_route(4, 1)])
+    c = TransitConn(usages=[2])
+    assert run(TransitCallHandler()._process(c, session, 9, "8801711", "8801811")) is False
+    assert session.inserts == 0
+    assert ("limit", "hash rswitch_trunk 4 -1") in c.calls
+
+
+def test_transit_trunk_with_room_routes_and_counts():
+    from call_control.transit_handler import TransitCallHandler
+    session = TransitSession("enforce", [transit_route(4, 600)])
+    c = TransitConn(usages=[1])
+    assert run(TransitCallHandler()._process(c, session, 9, "8801711", "8801811")) is True
+    assert session.inserts == 1
+    assert c.vars["rswitch_trunk_slot"] == "4"
