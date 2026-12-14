@@ -272,7 +272,7 @@ class UserController extends Controller
 
         try {
             if ($validated['operation'] === 'credit') {
-                $external = ExternalPayment::fields($validated);
+                $external = ExternalPayment::fields($validated, auth()->user());
                 // One database transaction: the credit(s) and the payment record
                 // land together or not at all (a failed payment insert used to
                 // leave the balance credited with an error page; a retry then

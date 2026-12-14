@@ -148,4 +148,107 @@ class AdjustBalancePaymentDetailsTest extends TestCase
         $this->assertStringContainsString('name="paid_at"', $html);
         $this->assertStringContainsString('name="payment_reference"', $html);
     }
+
+    // --- recharge admin -----------------------------------------------------------
+
+    private function rechargeAdmin(): User
+    {
+        $ra = User::factory()->create(['role' => 'recharge_admin']);
+        $ra->assignRole('recharge_admin');
+        DB::table('admin_resellers')->insert(['admin_id' => $ra->id, 'reseller_id' => $this->reseller->id, 'created_at' => now(), 'updated_at' => now()]);
+        \Illuminate\Support\Facades\Cache::flush();
+
+        return $ra;
+    }
+
+    public function test_recharge_admin_credit_stores_paid_time_and_reference(): void
+    {
+        $this->actingAs($this->rechargeAdmin())->post(route('recharge-admin.balance.store'), [
+            'user_id' => $this->client->id, 'operation' => 'credit', 'amount' => 20, 'reason' => 'bKash payment',
+            'paid_at' => '2026-12-14T09:15', 'payment_reference' => 'RA-55',
+        ])->assertSessionHasNoErrors();
+
+        $p = Payment::sole();
+        $this->assertSame('recharge_admin', $p->payment_method);
+        $this->assertSame('RA-55', $p->payment_reference);
+        $this->assertSame('2026-12-14 09:15:00', $p->paid_at->format('Y-m-d H:i:s'));
+        $this->assertSame('20.0000', (string) $this->client->fresh()->balance);
+    }
+
+    public function test_recharge_admin_credit_and_payment_are_one_unit(): void
+    {
+        $ra = $this->rechargeAdmin();
+        Payment::creating(function () {
+            throw new \RuntimeException('payment insert failed');
+        });
+        $this->actingAs($ra)->post(route('recharge-admin.balance.store'), [
+            'user_id' => $this->client->id, 'operation' => 'credit', 'amount' => 20, 'reason' => 'bKash payment',
+        ]);
+        $this->assertSame('0.0000', (string) $this->client->fresh()->balance);
+        $this->assertSame(0, Transaction::count());
+    }
+
+    public function test_recharge_admin_page_has_the_fields(): void
+    {
+        $html = $this->actingAs($this->rechargeAdmin())->get(route('recharge-admin.balance.create'))->assertOk()->getContent();
+        $this->assertStringContainsString('name="paid_at"', $html);
+        $this->assertStringContainsString('name="payment_reference"', $html);
+        $this->assertStringContainsString('x-model="operation"', $html);
+    }
+
+    // --- reseller transfer ----------------------------------------------------------
+
+    private function transfer(array $body)
+    {
+        $this->reseller->forceFill(['balance' => 500])->save();
+
+        return $this->actingAs($this->reseller)->post(route('reseller.balance.store'), $body + [
+            'user_id' => $this->client->id, 'amount' => 40, 'source' => 'bkash',
+        ]);
+    }
+
+    public function test_reseller_transfer_stores_paid_time_and_reference(): void
+    {
+        $this->transfer(['paid_at' => '2026-12-14T08:00', 'payment_reference' => 'RS-1'])
+            ->assertSessionHasNoErrors()->assertRedirect(route('reseller.clients.show', $this->client));
+
+        $p = Payment::sole();
+        $this->assertSame('RS-1', $p->payment_reference);
+        $this->assertSame('2026-12-14 08:00:00', $p->paid_at->format('Y-m-d H:i:s'));
+        $this->assertSame('40.0000', (string) $this->client->fresh()->balance);
+        $this->assertSame('460.0000', (string) $this->reseller->fresh()->balance);
+        $this->assertSame(1, Transaction::where('type', 'transfer_out')->where('user_id', $this->reseller->id)->count());
+    }
+
+    public function test_reseller_transfer_is_all_or_nothing(): void
+    {
+        Payment::creating(function () {
+            throw new \RuntimeException('payment insert failed');
+        });
+        $this->transfer([]);
+        $this->assertSame('500.0000', (string) $this->reseller->fresh()->balance); // not debited
+        $this->assertSame('0.0000', (string) $this->client->fresh()->balance);
+        $this->assertSame(0, Transaction::count());
+    }
+
+    public function test_reseller_sees_no_details_of_another_resellers_payment(): void
+    {
+        $otherReseller = User::factory()->reseller()->create();
+        $otherClient = User::factory()->create(['role' => 'client', 'parent_id' => $otherReseller->id]);
+        Payment::create(['user_id' => $otherClient->id, 'amount' => 1, 'currency' => 'USD', 'payment_method' => 'manual_admin',
+            'status' => 'completed', 'completed_at' => now(), 'payment_reference' => 'SHARED-9']);
+
+        $this->transfer(['payment_reference' => 'SHARED-9'])
+            ->assertSessionHasErrors(['payment_reference' => 'Transaction SHARED-9 is already recorded. Check it is not the same payment.']);
+        $this->assertSame('500.0000', (string) $this->reseller->fresh()->balance);
+    }
+
+    public function test_reseller_pages_have_the_fields(): void
+    {
+        foreach ([route('reseller.balance.create'), route('reseller.clients.show', $this->client)] as $url) {
+            $html = $this->actingAs($this->reseller)->get($url)->assertOk()->getContent();
+            $this->assertStringContainsString('name="paid_at"', $html, $url);
+            $this->assertStringContainsString('name="payment_reference"', $html, $url);
+        }
+    }
 }

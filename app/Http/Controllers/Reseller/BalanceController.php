@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Reseller;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Exceptions\Billing\InsufficientBalanceException;
+use Illuminate\Support\Facades\DB;
+use App\Support\ExternalPayment;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
@@ -33,7 +36,7 @@ class BalanceController extends Controller
             'source' => ['nullable', 'string', 'max:50'],
             'remarks' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:500'],
-        ]);
+        ] + ExternalPayment::rules());
 
         $client = User::findOrFail($validated['user_id']);
         $reseller = auth()->user();
@@ -56,41 +59,55 @@ class BalanceController extends Controller
             ])->withInput();
         }
 
-        // Debit reseller first
-        $this->balanceService->debit(
-            user: $reseller,
-            amount: $amount,
-            type: 'transfer_out',
-            referenceType: 'client_topup',
-            description: "Transfer to client: {$client->name}",
-            createdBy: $reseller->id,
-            source: $source,
-            remarks: "Client topup → {$client->name}",
-        );
+        $external = ExternalPayment::fields($validated, $reseller);
 
-        // Credit client
-        $transaction = $this->balanceService->credit(
-            user: $client,
-            amount: $amount,
-            type: 'topup',
-            referenceType: 'reseller_transfer',
-            description: $notes ?: "Top-up from reseller: {$reseller->name}",
-            createdBy: $reseller->id,
-            source: $source,
-            remarks: $remarks,
-        );
+        // Debit reseller, credit client and payment record: all or nothing
+        // (a failure part-way used to leave the reseller debited and the client not credited).
+        try {
+            $transaction = DB::transaction(function () use ($reseller, $client, $amount, $source, $remarks, $notes, $external) {
+                // Debit reseller first
+                $this->balanceService->debit(
+                    user: $reseller,
+                    amount: $amount,
+                    type: 'transfer_out',
+                    referenceType: 'client_topup',
+                    description: "Transfer to client: {$client->name}",
+                    createdBy: $reseller->id,
+                    source: $source,
+                    remarks: "Client topup → {$client->name}",
+                );
 
-        Payment::create([
-            'user_id' => $client->id,
-            'amount' => $amount,
-            'currency' => 'USD',
-            'payment_method' => 'reseller_transfer',
-            'recharged_by' => $reseller->id,
-            'notes' => $notes ?: 'Reseller balance transfer',
-            'status' => 'completed',
-            'completed_at' => now(),
-            'transaction_id' => $transaction->id,
-        ]);
+                // Credit client
+                $transaction = $this->balanceService->credit(
+                    user: $client,
+                    amount: $amount,
+                    type: 'topup',
+                    referenceType: 'reseller_transfer',
+                    description: $notes ?: "Top-up from reseller: {$reseller->name}",
+                    createdBy: $reseller->id,
+                    source: $source,
+                    remarks: $remarks,
+                );
+
+                Payment::create([
+                    'user_id' => $client->id,
+                    'amount' => $amount,
+                    'currency' => 'USD',
+                    'payment_method' => 'reseller_transfer',
+                    'recharged_by' => $reseller->id,
+                    'notes' => $notes ?: 'Reseller balance transfer',
+                    'status' => 'completed',
+                    'completed_at' => now(),
+                    'transaction_id' => $transaction->id,
+                ] + $external);
+
+                return $transaction;
+            });
+        } catch (InsufficientBalanceException $e) {
+            return back()->withErrors([
+                'amount' => 'Insufficient balance. Your available balance is ' . format_currency($e->available) . '.',
+            ])->withInput();
+        }
 
         AuditService::logAction('balance.transfer', $client, [
             'amount' => $amount,

@@ -60,7 +60,7 @@ class BalanceController extends Controller
         }
 
         if ($validated['operation'] === 'credit') {
-            $external = ExternalPayment::fields($validated);
+            $external = ExternalPayment::fields($validated, auth()->user());
             // Credit(s) and payment record land together or not at all.
             [$transaction, $resellerTxn] = DB::transaction(function () use ($user, $reseller, $amount, $notes, $source, $remarks, $external) {
                 $transaction = $this->balanceService->credit(

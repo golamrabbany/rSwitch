@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Payment;
+use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -39,7 +40,7 @@ class ExternalPayment
      *
      * @return array{paid_at:?string, payment_reference:?string}
      */
-    public static function fields(array $validated): array
+    public static function fields(array $validated, ?User $actor = null): array
     {
         $ref = trim((string) ($validated['payment_reference'] ?? ''));
         $ref = $ref === '' ? null : $ref;
@@ -47,9 +48,13 @@ class ExternalPayment
         if ($ref !== null) {
             $dup = Payment::where('payment_reference', $ref)->where('status', 'completed')->first();
             if ($dup) {
+                // Details only for someone who may see that account (no cross-tenant leak).
+                $visible = $actor === null || $actor->isSuperAdmin() || ($dup->user && $actor->canManage($dup->user));
                 throw ValidationException::withMessages([
-                    'payment_reference' => "Transaction {$ref} is already recorded (payment #{$dup->id}, "
-                        . $dup->created_at?->format('d M Y H:i') . '). Check it is not the same payment.',
+                    'payment_reference' => $visible
+                        ? "Transaction {$ref} is already recorded (payment #{$dup->id}, "
+                            . $dup->created_at?->format('d M Y H:i') . '). Check it is not the same payment.'
+                        : "Transaction {$ref} is already recorded. Check it is not the same payment.",
                 ]);
             }
         }

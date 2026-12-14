@@ -8,7 +8,7 @@
                 <p class="text-sm text-gray-500">All operations are logged for audit purposes</p>
             </div>
             <div class="card-body">
-                <form action="{{ route('recharge-admin.balance.store') }}" method="POST">
+                <form action="{{ route('recharge-admin.balance.store') }}" method="POST" x-data="{ operation: @js(old('operation') === 'debit' ? 'debit' : 'credit') }">
                     @csrf
 
                     <!-- User Selection -->
@@ -32,13 +32,13 @@
                         <label class="form-label">Operation Type <span class="text-red-500">*</span></label>
                         <div class="flex space-x-4">
                             <label class="flex items-center">
-                                <input type="radio" name="operation" value="credit" class="w-4 h-4 text-green-600 border-gray-300 focus:ring-green-500" {{ old('operation', 'credit') === 'credit' ? 'checked' : '' }}>
+                                <input type="radio" name="operation" value="credit" x-model="operation" class="w-4 h-4 text-green-600 border-gray-300 focus:ring-green-500" {{ old('operation', 'credit') === 'credit' ? 'checked' : '' }}>
                                 <span class="ml-2 text-sm text-gray-700">
                                     <span class="font-medium text-green-600">Credit (Add)</span>
                                 </span>
                             </label>
                             <label class="flex items-center">
-                                <input type="radio" name="operation" value="debit" class="w-4 h-4 text-red-600 border-gray-300 focus:ring-red-500" {{ old('operation') === 'debit' ? 'checked' : '' }}>
+                                <input type="radio" name="operation" value="debit" x-model="operation" class="w-4 h-4 text-red-600 border-gray-300 focus:ring-red-500" {{ old('operation') === 'debit' ? 'checked' : '' }}>
                                 <span class="ml-2 text-sm text-gray-700">
                                     <span class="font-medium text-red-600">Debit (Deduct)</span>
                                 </span>
@@ -61,6 +61,8 @@
                             <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
                         @enderror
                     </div>
+
+                    @include('admin.balance.partials.external-payment-fields', ['class' => 'mb-6'])
 
                     <!-- Reason (MANDATORY) -->
                     <div class="mb-6">

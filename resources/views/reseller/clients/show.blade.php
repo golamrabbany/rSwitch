@@ -1,7 +1,7 @@
 <x-reseller-layout>
     <x-slot name="header">{{ $client->name }}</x-slot>
 
-    <div x-data="{ sipModal: false, topupModal: false }" x-cloak>
+    <div x-data="{ sipModal: false, topupModal: {{ $errors->hasAny(['amount', 'paid_at', 'payment_reference']) ? 'true' : 'false' }} }" x-cloak>
 
     {{-- Page Header --}}
     <div class="page-header-row">
@@ -750,6 +750,8 @@
                                     <p class="text-xs text-gray-400 mt-1">Reference number or short note</p>
                                 </div>
                             </div>
+                            @include('admin.balance.partials.external-payment-fields', ['creditOnly' => true, 'class' => ''])
+                            @error('amount')<p class="text-sm text-red-600">{{ $message }}</p>@enderror
                             <div>
                                 <label class="form-label">Notes</label>
                                 <textarea name="notes" rows="2" placeholder="Additional details (optional)" class="form-input"></textarea>

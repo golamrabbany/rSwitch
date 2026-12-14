@@ -4,6 +4,8 @@ namespace App\Http\Controllers\RechargeAdmin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use Illuminate\Support\Facades\DB;
+use App\Support\ExternalPayment;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\BalanceService;
@@ -40,7 +42,7 @@ class BalanceController extends Controller
             'operation' => ['required', Rule::in(['credit', 'debit'])],
             'amount' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
             'reason' => ['required', 'string', 'min:5', 'max:500'], // MANDATORY
-        ]);
+        ] + ExternalPayment::rules());
 
         $targetUser = User::findOrFail($validated['user_id']);
 
@@ -51,29 +53,35 @@ class BalanceController extends Controller
         $amount = number_format((float) $validated['amount'], 4, '.', '');
 
         if ($validated['operation'] === 'credit') {
-            $transaction = $this->balanceService->credit(
-                user: $targetUser,
-                amount: $amount,
-                type: 'topup',
-                referenceType: 'recharge_admin',
-                description: "Recharge by " . auth()->user()->name,
-                createdBy: auth()->id(),
-                source: 'recharge_admin',
-                remarks: $validated['reason'],
-            );
+            $external = ExternalPayment::fields($validated, auth()->user());
+            // Credit and payment record land together or not at all.
+            $transaction = DB::transaction(function () use ($targetUser, $amount, $validated, $external) {
+                $transaction = $this->balanceService->credit(
+                    user: $targetUser,
+                    amount: $amount,
+                    type: 'topup',
+                    referenceType: 'recharge_admin',
+                    description: "Recharge by " . auth()->user()->name,
+                    createdBy: auth()->id(),
+                    source: 'recharge_admin',
+                    remarks: $validated['reason'],
+                );
 
-            // Create payment record
-            Payment::create([
-                'user_id' => $targetUser->id,
-                'amount' => $amount,
-                'currency' => 'USD',
-                'payment_method' => 'recharge_admin',
-                'recharged_by' => auth()->id(),
-                'notes' => "Recharge by " . auth()->user()->name . ": " . $validated['reason'],
-                'status' => 'completed',
-                'completed_at' => now(),
-                'transaction_id' => $transaction->id,
-            ]);
+                // Create payment record
+                Payment::create([
+                    'user_id' => $targetUser->id,
+                    'amount' => $amount,
+                    'currency' => 'USD',
+                    'payment_method' => 'recharge_admin',
+                    'recharged_by' => auth()->id(),
+                    'notes' => "Recharge by " . auth()->user()->name . ": " . $validated['reason'],
+                    'status' => 'completed',
+                    'completed_at' => now(),
+                    'transaction_id' => $transaction->id,
+                ] + $external);
+
+                return $transaction;
+            });
         } else {
             $transaction = $this->balanceService->debit(
                 user: $targetUser,
