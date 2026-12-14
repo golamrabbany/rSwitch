@@ -149,4 +149,36 @@ class TrunkProvisioningServiceTest extends TestCase
         $incoming->update(['status' => 'disabled']);
         $this->assertFalse($this->service()->isProvisioned($incoming->fresh()));
     }
+
+    public function test_unchanged_gateway_is_not_killed(): void
+    {
+        $trunk = $this->rgTrunk();
+        $this->service()->provision($trunk);
+        $this->esl->commands = [];
+
+        // max_channels is not part of the gateway: saving it must not touch FreeSWITCH's gateway.
+        $trunk->update(['max_channels' => 600]);
+        $this->service()->provision($trunk);
+        $this->service()->provisionAll();
+
+        $this->assertEmpty(array_filter($this->esl->commands, fn ($c) => str_contains($c, 'killgw')));
+    }
+
+    public function test_provision_all_reloads_a_changed_gateway(): void
+    {
+        $trunk = $this->rgTrunk();
+        $this->service()->provisionAll();                 // new gateway: rescan only
+        $this->assertEmpty(array_filter($this->esl->commands, fn ($c) => str_contains($c, 'killgw')));
+        $this->esl->commands = [];
+
+        $trunk->update(['host' => '10.246.31.9']);
+        $this->service()->provisionAll();
+
+        $id = "trunk-both-{$trunk->id}";
+        $kill = array_search("sofia profile external killgw {$id}", $this->esl->commands, true);
+        $rescan = array_search('sofia profile external rescan', $this->esl->commands, true);
+        $this->assertNotFalse($kill, 'changed gateway must be killed so rescan re-reads it');
+        $this->assertGreaterThan($kill, $rescan);
+        $this->assertStringContainsString('10.246.31.9:5060', File::get("{$this->dir}/{$id}.xml"));
+    }
 }

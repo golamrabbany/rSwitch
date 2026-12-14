@@ -30,8 +30,16 @@ class TrunkProvisioningService
     {
         $active = [];
         foreach (Trunk::where('status', 'active')->get() as $trunk) {
-            if ($this->writeGateway($trunk)) {
-                $active[] = $this->trunkId($trunk);
+            $id = $this->trunkId($trunk);
+            $existed = File::exists($this->path($id));
+            $written = $this->writeGateway($trunk);
+            if ($written === null) {
+                continue; // incoming-only: no gateway
+            }
+            $active[] = $id;
+            if ($written && $existed) {
+                // rescan only loads NEW gateways: a changed one must be killed first.
+                $this->api("sofia profile external killgw {$id}");
             }
         }
 
@@ -56,6 +64,7 @@ class TrunkProvisioningService
         $id = $this->trunkId($trunk);
         if ($this->writeGateway($trunk)) {
             // killgw first so a changed gateway is re-read, not kept as-is by rescan.
+            // An unchanged gateway is left alone: a call starting during killgw fails.
             $this->api("sofia profile external killgw {$id}");
             $this->api('sofia profile external rescan');
         }
@@ -96,14 +105,16 @@ class TrunkProvisioningService
     }
 
     /**
-     * Write the gateway file for an outgoing trunk. Returns false for incoming-only trunks.
+     * Write the gateway file for an outgoing trunk.
+     * Returns true when the file changed, false when it already had this content
+     * (e.g. only max_channels or the name changed), null for incoming-only trunks.
      */
-    private function writeGateway(Trunk $trunk): bool
+    private function writeGateway(Trunk $trunk): ?bool
     {
         if (! $this->isOutgoing($trunk)) {
             File::delete($this->path($this->trunkId($trunk)));
 
-            return false;
+            return null;
         }
 
         $hasAuth = filled($trunk->username) && filled($trunk->password);
@@ -134,6 +145,9 @@ class TrunkProvisioningService
         // Atomic: FreeSWITCH may rescan at any moment and must never read half a file.
         File::ensureDirectoryExists($this->dir());
         $target = $this->path($this->trunkId($trunk));
+        if (File::exists($target) && File::get($target) === $xml) {
+            return false;
+        }
         $tmp = $target.'.tmp';
         File::put($tmp, $xml);
         // Holds the trunk password: owner + group (FreeSWITCH) only.

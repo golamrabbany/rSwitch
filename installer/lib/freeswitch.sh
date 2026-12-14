@@ -137,6 +137,29 @@ fs_setup_dirs() {
     # FreeSWITCH writes recordings; Laravel reads them.
     chown freeswitch:www-data "$FS_RECORDING_DIR"
     chmod 2750 "$FS_GATEWAY_DIR" "$FS_RECORDING_DIR" "$FS_VOICE_DIR"
+    fs_allow_fpm_gateway_writes
+}
+
+# The web app (PHP-FPM) writes trunk gateway files into $FS_GATEWAY_DIR. Distro
+# php-fpm units run with ProtectSystem=full, which makes all of /etc read-only to
+# the pool: every trunk save from the web then failed with "Read-only file system"
+# (a CLI/su test does not see it: only the service is sandboxed). Allow exactly
+# this directory; '-' = a missing directory never stops php-fpm from starting.
+# php-fpm is restarted only when the override changed (reload does not apply it);
+# a php-fpm restart does not touch calls.
+fs_allow_fpm_gateway_writes() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+    local unit conf want
+    want=$'[Service]\nReadWritePaths=-'"$FS_GATEWAY_DIR"
+    for unit in $(systemctl list-unit-files --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -E '^php([0-9.]+)?-fpm\.service$'); do
+        conf="/etc/systemd/system/${unit}.d/rswitch-gateway-dir.conf"
+        [[ -f "$conf" && "$(cat "$conf")" == "$want" ]] && continue
+        mkdir -p "$(dirname "$conf")"
+        printf '%s\n' "$want" > "$conf"
+        systemctl daemon-reload
+        systemctl try-restart "$unit" || true
+        _fs_log "$unit may now write $FS_GATEWAY_DIR"
+    done
 }
 
 # Copy the configuration (never the generated tls/ keys, never existing gateway files).
