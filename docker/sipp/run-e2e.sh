@@ -258,6 +258,31 @@ for _ in $(seq 1 20); do [ "$(latest "total_cost > 0")" = "1" ] && break; sleep 
 check 12 "rated" "1" "$(latest "total_cost > 0")"
 check 12 "FreeSWITCH forgot it" "0" "$(dc exec -T freeswitch fs_cli -x 'hash_dump all rswitch_cdr' 2>/dev/null | grep -c "$CDR12")"
 
+# --- 12b. early media only, the switch ends it while the engine is DOWN: never billed ----------
+# RG 14 Dec 2026: the credit cap (sched_hangup ALLOTTED_TIMEOUT) ended ringing calls during an
+# engine restart; the store kept no answer_epoch, so 183-only calls (originate_disposition
+# SUCCESS) were restored as ANSWERED and billed the 1 s minimum.
+sipp_bg e2e-carrier -sf /scenarios/uas_early_media.xml -p 5060 -m 1 -timeout 40s
+phone_call uac_early_wait.xml 99912345 "$SIP_A" "$SIP_A_PW" >/dev/null 2>&1 &
+PHONE_PID=$!
+sleep 4
+dc stop python-api >/dev/null 2>&1
+ALEG=$(dc exec -T freeswitch fs_cli -x 'show channels' 2>/dev/null | awk -F, -v u="sofia/internal/$SIP_A" 'index($0, u) {print $1; exit}')
+dc exec -T freeswitch fs_cli -x "uuid_kill $ALEG ALLOTTED_TIMEOUT" >/dev/null 2>&1
+wait "$PHONE_PID" 2>/dev/null
+CDR12B=$(latest uuid)
+sleep 1
+STORED=$(dc exec -T freeswitch fs_cli -x 'hash_dump all rswitch_cdr' 2>/dev/null | tr -d '\r' | grep "$CDR12B" | cut -d/ -f3-)
+dc start python-api >/dev/null 2>&1
+for _ in $(seq 1 60); do [ "$(latest "call_end IS NOT NULL")" = "1" ] && break; sleep 0.5; done
+IFS=$'\t' read -r disp billsec cost ended <<<"$(latest "disposition, billsec, COALESCE(total_cost, 0) > 0, call_end IS NOT NULL")"
+check 12b "the call reached early media and was ended by the switch" "1" "$([ -n "$ALEG" ] && echo 1 || echo 0)" "a-leg=$ALEG"
+check 12b "store kept answer_epoch (0 = never answered)" "0" "${STORED##*|}" "stored=$STORED"
+check 12b "CDR finalised after the engine came back" "1" "$ended"
+check 12b "not answered" "1" "$([ "$disp" != "ANSWERED" ] && echo 1 || echo 0)" "disposition=$disp"
+check 12b "no talk time billed" "0" "$billsec"
+check 12b "no charge" "0" "$cost"
+
 # --- 13. live listening: both sides' audio reaches the listener; the call is untouched -------
 sipp_bg e2e-carrier -sf /scenarios/uas_answer.xml -p 5060 -m 1 -timeout 60s
 phone_call uac_call.xml 99912345 "$SIP_A" "$SIP_A_PW" 12000 &

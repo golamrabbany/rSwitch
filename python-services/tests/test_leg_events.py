@@ -161,3 +161,26 @@ async def test_finalise_if_lost_deletes_hash_entry(call_end, monkeypatch):
 
     await leg_events.finalise_if_lost(caller_event(), lambda: None, api_call=api)
     assert sent == ["hash delete/rswitch_cdr/a1"]
+
+
+def test_hangup_store_keeps_answer_epoch():
+    from call_control import flows
+    assert "answer_epoch" in flows.HANGUP_HASH_VARS
+    assert "${answer_epoch}" in flows.HANGUP_HASH_FIELDS
+    # Appended last, so entries stored by the previous engine still parse.
+    assert flows.HANGUP_HASH_VARS[-1] == "answer_epoch"
+
+
+async def test_sweep_early_media_call_is_not_billed(call_end, monkeypatch):
+    # RG 14 Dec: credit cap hung up a ringing call (183 only) while the engine was down.
+    dump = ("D/rswitch_cdr_e1/SUCCESS|0|6|||ALLOTTED_TIMEOUT||||\n"        # old entry, no epoch
+            "D/rswitch_cdr_e2/SUCCESS|0|5|||ALLOTTED_TIMEOUT|||||0\n")     # new entry, epoch 0
+    monkeypatch.setattr(leg_events, "_needs_finalising", lambda session, uuid: True)
+
+    async def api(cmd):
+        return dump if cmd.startswith("hash_dump") else "+OK"
+
+    assert await leg_events.sweep_lost_cdrs(api, lambda: None) == 2
+    for conn in call_end.conns:
+        assert await conn.get_variable("DIALSTATUS") != "ANSWER"
+        assert await conn.get_variable("ANSWEREDTIME") == ""

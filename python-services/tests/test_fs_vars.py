@@ -116,7 +116,9 @@ async def test_vars_connection_reads_like_a_channel():
 # DIALEDTIME are gone; the hangup event must still answer them.
 
 def test_dialstatus_falls_back_to_originate_disposition():
-    assert translate("DIALSTATUS", {"variable_originate_disposition": "SUCCESS"}, {}) == "ANSWER"
+    # A real event always carries answer_epoch (live) or billmsec (engine-down store).
+    answered = {"variable_originate_disposition": "SUCCESS", "variable_answer_epoch": "1794128370"}
+    assert translate("DIALSTATUS", answered, {}) == "ANSWER"
     assert translate("DIALSTATUS", {"variable_originate_disposition": "USER_BUSY"}, {}) == "BUSY"
     assert translate("DIALSTATUS", {}, {}) is None
 
@@ -207,3 +209,24 @@ def test_fallback_answered_call_still_answered():
          "variable_billmsec": "7139"}
     assert translate("DIALSTATUS", v, {}) == "ANSWER"
     assert translate("ANSWEREDMSEC", v, {}) == "7139"
+
+
+# The engine-down store (hash_dump) saved no answer_epoch before 14 Dec 2026, so a
+# restored early-media call (SUCCESS, billmsec 0) looked answered and was billed the
+# 1 s minimum (RG 14 Dec 14:20: ~12 never-connected calls). With answer_epoch
+# missing, talk time decides: none means never answered.
+@pytest.mark.parametrize("billmsec", ["0", None])
+def test_fallback_without_answer_epoch_and_no_talk_is_not_answered(billmsec):
+    v = {"variable_originate_disposition": "SUCCESS", "variable_hangup_cause": "ALLOTTED_TIMEOUT",
+         "variable_duration": "6"}
+    if billmsec is not None:
+        v["variable_billmsec"] = billmsec
+    assert translate("DIALSTATUS", v, {}) != "ANSWER"
+    assert translate("ANSWEREDTIME", v, {}) == ""
+    assert translate("ANSWEREDMSEC", v, {}) == ""
+
+
+def test_fallback_without_answer_epoch_but_talk_time_is_answered():
+    v = {"variable_originate_disposition": "SUCCESS", "variable_billmsec": "5039"}
+    assert translate("DIALSTATUS", v, {}) == "ANSWER"
+    assert translate("ANSWEREDMSEC", v, {}) == "5039"

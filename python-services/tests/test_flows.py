@@ -590,7 +590,8 @@ async def test_publish_cdr_sets_reporting_hook(handlers):
     assert cmd.endswith("/${originate_disposition}|${billmsec}|${duration}|${last_bridge_hangup_cause}|"
                         "${last_bridge_proto_specific_hangup_cause}|${hangup_cause}|"
                         "${rtp_audio_in_media_packet_count}|${rtp_audio_out_media_packet_count}|"
-                        "${rtp_audio_in_skip_packet_count}|${rtp_audio_in_quality_percentage}")
+                        "${rtp_audio_in_skip_packet_count}|${rtp_audio_in_quality_percentage}|"
+                        "${answer_epoch}")
     assert conn.apps().index("api") < conn.apps().index("bridge")
 
 

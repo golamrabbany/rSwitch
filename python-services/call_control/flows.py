@@ -54,6 +54,10 @@ HANGUP_HASH_VARS = (
     "last_bridge_proto_specific_hangup_cause", "hangup_cause",
     "rtp_audio_in_media_packet_count", "rtp_audio_out_media_packet_count",
     "rtp_audio_in_skip_packet_count", "rtp_audio_in_quality_percentage",
+    # Whether the caller was ever answered: without it an early-media call
+    # (originate_disposition SUCCESS on a 183) restores as answered. Keep it last,
+    # so entries stored by an older engine still parse field for field.
+    "answer_epoch",
 )
 HANGUP_HASH_FIELDS = "|".join("${" + v + "}" for v in HANGUP_HASH_VARS)
 

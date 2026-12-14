@@ -89,8 +89,15 @@ def _fallback_dial_status(v: dict) -> Optional[str]:
     if not v.get("variable_originate_disposition"):
         return None
     status = dial_status(v["variable_originate_disposition"])
+    if status != "ANSWER":
+        return status
     # The caller's hangup event: answer_epoch is "0" when it was never answered.
-    if status == "ANSWER" and v.get("variable_answer_epoch") in ("0", ""):
+    epoch = v.get("variable_answer_epoch")
+    if epoch in ("0", ""):
+        return unanswered_status(v)
+    # No answer_epoch at all: an entry the engine-down store saved before it kept
+    # one. Talk time decides; none means the call never got past early media.
+    if epoch is None and not (v.get("variable_billmsec") or "0").strip("0"):
         return unanswered_status(v)
     return status
 
