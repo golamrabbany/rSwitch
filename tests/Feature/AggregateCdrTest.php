@@ -54,7 +54,7 @@ class AggregateCdrTest extends TestCase
 
         $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
 
-        $this->assertSame(['cdr_summary_daily' => 1, 'cdr_summary_hourly' => 1], array_count_values($writes));
+        $this->assertSame(['cdr_summary_daily' => 1, 'cdr_summary_hourly' => 1, 'cdr_summary_destination' => 1], array_count_values($writes));
         $this->assertSame(3, DB::table('cdr_summary_daily')->count());
         $this->assertSame(6, DB::table('cdr_summary_hourly')->count());
         $this->assertEquals(270, DB::table('cdr_summary_daily')->sum('total_duration'));
@@ -127,5 +127,32 @@ class AggregateCdrTest extends TestCase
 
         $this->assertSame(1, DB::table('cdr_summary_daily')->count());
         $this->assertSame(1, DB::table('cdr_summary_hourly')->count());
+    }
+
+    public function test_destination_summary_counts_outgoing_calls_per_prefix_and_trunk(): void
+    {
+        // It filtered call_flow = 'outbound', a value no call has (outgoing calls are
+        // sip_to_trunk), so the dashboard's Top Destinations was always empty.
+        $day = Carbon::yesterday();
+        [$client] = $this->clients(1);
+        foreach (['8801711111111', '8801722222222', '8801733333333'] as $i => $callee) {
+            CallRecord::factory()->create([
+                'user_id' => $client->id, 'reseller_id' => $client->parent_id, 'call_flow' => 'sip_to_trunk',
+                'call_start' => $day->copy()->setTime(9, $i), 'call_end' => $day->copy()->setTime(9, $i, 40),
+                'disposition' => $i < 2 ? 'ANSWERED' : 'NO ANSWER', 'duration' => 40, 'billsec' => $i < 2 ? 30 : 0,
+                'status' => 'charged', 'callee' => $callee, 'destination' => $callee, 'matched_prefix' => '88017',
+                'outgoing_trunk_id' => null, 'total_cost' => 0.15,
+            ]);
+        }
+
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+
+        $rows = DB::table('cdr_summary_destination')->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame('88017', $rows[0]->matched_prefix);
+        $this->assertSame(3, (int) $rows[0]->total_calls);
+        $this->assertSame(2, (int) $rows[0]->answered_calls);
+        $this->assertEquals(60, $rows[0]->total_duration);
     }
 }

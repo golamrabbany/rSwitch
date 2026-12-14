@@ -102,13 +102,17 @@ class AggregateCdr extends Command
         $this->line("  Hourly: {$count} user-hour rows upserted.");
     }
 
+    /**
+     * Outgoing calls per rated prefix and trunk (dashboard Top Destinations).
+     * One row per (day, prefix, trunk), the table's key: grouping by the dialled
+     * number as well let numbers overwrite each other. `destination` keeps the
+     * prefix (the column is NOT NULL and no reader uses it).
+     */
     private function aggregateDestination(string $date, string $start, string $end): void
     {
         $rows = DB::select("
             SELECT
-                ? AS `date`,
-                COALESCE(matched_prefix, 'unknown') AS matched_prefix,
-                COALESCE(destination, callee) AS destination,
+                matched_prefix,
                 outgoing_trunk_id,
                 COUNT(*) AS total_calls,
                 SUM(CASE WHEN disposition = 'ANSWERED' AND duration > 0 THEN 1 ELSE 0 END) AS answered_calls,
@@ -116,15 +120,15 @@ class AggregateCdr extends Command
                 COALESCE(SUM(total_cost), 0) AS total_cost
             FROM call_records
             WHERE call_start BETWEEN ? AND ?
-              AND call_flow = 'outbound'
+              AND call_flow IN ('sip_to_trunk', 'trunk_to_trunk')
               AND matched_prefix IS NOT NULL
-            GROUP BY matched_prefix, COALESCE(destination, callee), outgoing_trunk_id
-        ", [$date, $start, $end]);
+            GROUP BY matched_prefix, outgoing_trunk_id
+        ", [$start, $end]);
 
         $count = $this->upsert('cdr_summary_destination', array_map(fn ($row) => [
             'date' => $date,
             'matched_prefix' => $row->matched_prefix,
-            'destination' => substr($row->destination ?: '', 0, 100), // column is 100 chars
+            'destination' => substr($row->matched_prefix, 0, 100),
             'outgoing_trunk_id' => $row->outgoing_trunk_id,
             'total_calls' => (int) $row->total_calls,
             'answered_calls' => (int) $row->answered_calls,
