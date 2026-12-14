@@ -60,7 +60,7 @@ class SipAccountController extends Controller
         $users = User::whereIn('id', $clientIds)->active()->orderBy('name')->get();
         $selectedUserId = $request->query('user_id');
 
-        $availableCodecs = SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729');
+        $availableCodecs = \App\Support\SwitchCodecs::available();
 
         return view('reseller.sip-accounts.create', compact('users', 'selectedUserId', 'availableCodecs'));
     }
@@ -187,7 +187,7 @@ class SipAccountController extends Controller
         // Only clients can own SIP accounts
         $users = User::whereIn('id', auth()->user()->clientIds())->active()->orderBy('name')->get();
 
-        $availableCodecs = SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729');
+        $availableCodecs = \App\Support\SwitchCodecs::available();
 
         // Channel pool info
         $client = User::find($sipAccount->user_id);

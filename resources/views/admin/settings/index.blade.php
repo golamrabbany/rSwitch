@@ -115,30 +115,8 @@
 
                                         @if ($setting->key === 'default_codec_allow')
                                             <div x-data="{
-                                                audioCodecs: [
-                                                    { value: 'ulaw', desc: 'μ-law' },
-                                                    { value: 'alaw', desc: 'A-law' },
-                                                    { value: 'g711', desc: 'PCM' },
-                                                    { value: 'g722', desc: 'HD' },
-                                                    { value: 'g723', desc: '5.3k' },
-                                                    { value: 'g726', desc: 'ADPCM' },
-                                                    { value: 'g729', desc: '8k' },
-                                                    { value: 'opus', desc: 'Adaptive' },
-                                                    { value: 'gsm', desc: 'Mobile' },
-                                                    { value: 'ilbc', desc: 'iLBC' },
-                                                    { value: 'speex', desc: 'Open' },
-                                                    { value: 'silk', desc: 'Skype' },
-                                                    { value: 'siren7', desc: '16kHz' },
-                                                    { value: 'siren14', desc: '32kHz' },
-                                                ],
-                                                videoCodecs: [
-                                                    { value: 'h261', desc: 'Legacy' },
-                                                    { value: 'h263', desc: 'Standard' },
-                                                    { value: 'h264', desc: 'HD' },
-                                                    { value: 'vp8', desc: 'WebRTC' },
-                                                    { value: 'vp9', desc: 'Next-gen' },
-                                                ],
-                                                selected: '{{ old("settings.{$setting->key}", $setting->value) }}'.split(',').map(s => s.trim()).filter(Boolean),
+                                                audioCodecs: @js(collect(\App\Support\SwitchCodecs::SUPPORTED)->map(fn ($desc, $value) => ['value' => $value, 'desc' => $desc])->values()),
+                                                selected: @js(\App\Support\SwitchCodecs::filter(old("settings.{$setting->key}", $setting->value))),
                                                 toggle(val) {
                                                     const idx = this.selected.indexOf(val);
                                                     if (idx > -1) { this.selected.splice(idx, 1); }
@@ -146,7 +124,6 @@
                                                 },
                                                 isSelected(val) { return this.selected.includes(val); },
                                                 selectAllAudio() { this.audioCodecs.forEach(c => { if (!this.isSelected(c.value)) this.selected.push(c.value); }); },
-                                                selectAllVideo() { this.videoCodecs.forEach(c => { if (!this.isSelected(c.value)) this.selected.push(c.value); }); },
                                                 clearAll() { this.selected = []; },
                                                 get value() { return this.selected.join(','); },
                                                 get count() { return this.selected.length; }
@@ -156,7 +133,7 @@
                                                 {{-- Audio Codecs --}}
                                                 <div class="mb-3">
                                                     <div class="flex items-center justify-between mb-2">
-                                                        <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Audio</span>
+                                                        <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Supported by the switch</span>
                                                         <button type="button" @click="selectAllAudio()" class="text-xs text-indigo-600 hover:text-indigo-800">Select all</button>
                                                     </div>
                                                     <div class="flex flex-wrap gap-1.5">
@@ -165,29 +142,6 @@
                                                                 class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-all duration-150 cursor-pointer"
                                                                 :class="isSelected(codec.value)
                                                                     ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                                                                    : 'bg-gray-50 border-gray-200 text-gray-500 hover:border-gray-300 hover:bg-white'">
-                                                                <svg x-show="isSelected(codec.value)" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
-                                                                </svg>
-                                                                <span class="font-mono font-semibold" x-text="codec.value"></span>
-                                                                <span class="font-normal opacity-60" x-text="codec.desc"></span>
-                                                            </button>
-                                                        </template>
-                                                    </div>
-                                                </div>
-
-                                                {{-- Video Codecs --}}
-                                                <div class="mb-2">
-                                                    <div class="flex items-center justify-between mb-2">
-                                                        <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Video</span>
-                                                        <button type="button" @click="selectAllVideo()" class="text-xs text-indigo-600 hover:text-indigo-800">Select all</button>
-                                                    </div>
-                                                    <div class="flex flex-wrap gap-1.5">
-                                                        <template x-for="codec in videoCodecs" :key="codec.value">
-                                                            <button type="button" @click="toggle(codec.value)"
-                                                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-all duration-150 cursor-pointer"
-                                                                :class="isSelected(codec.value)
-                                                                    ? 'bg-violet-50 border-violet-300 text-violet-700'
                                                                     : 'bg-gray-50 border-gray-200 text-gray-500 hover:border-gray-300 hover:bg-white'">
                                                                 <svg x-show="isSelected(codec.value)" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>

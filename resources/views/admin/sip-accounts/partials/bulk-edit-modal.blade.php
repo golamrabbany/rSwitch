@@ -2,7 +2,7 @@
 @php
     $bulkFilters = collect(request()->only(\App\Support\SipAccountListFilters::KEYS))->filter(fn ($v) => $v !== null && $v !== '')->all();
     $isSuper = auth()->user()->isSuperAdmin();
-    $bulkCodecs = array_values(array_filter(array_map('trim', explode(',', (string) \App\Models\SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729')))));
+    $bulkCodecs = explode(',', \App\Support\SwitchCodecs::available());
 @endphp
 <div x-data="sipBulkModal()" @sip-bulk-modal.window="open($event.detail)">
     <div x-show="show" x-cloak class="relative z-50">

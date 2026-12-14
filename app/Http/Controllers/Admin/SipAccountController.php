@@ -111,7 +111,7 @@ class SipAccountController extends Controller
         $selectedUser = $selectedUserId
             ? User::where('id', $selectedUserId)->first(['id', 'name', 'email'])
             : null;
-        $availableCodecs = SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729');
+        $availableCodecs = \App\Support\SwitchCodecs::available();
 
         return view('admin.sip-accounts.create', compact('selectedUser', 'availableCodecs'));
     }
@@ -213,7 +213,7 @@ class SipAccountController extends Controller
         $this->authorizeAccess($sipAccount);
         $sipAccount->load('user:id,name,email');
 
-        $availableCodecs = SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729');
+        $availableCodecs = \App\Support\SwitchCodecs::available();
 
         return view('admin.sip-accounts.edit', compact('sipAccount', 'availableCodecs'));
     }
@@ -434,7 +434,7 @@ class SipAccountController extends Controller
      */
     public function importForm()
     {
-        $availableCodecs = SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729');
+        $availableCodecs = \App\Support\SwitchCodecs::available();
 
         return view('admin.sip-accounts.import', compact('availableCodecs'));
     }

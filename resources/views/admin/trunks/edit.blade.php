@@ -127,8 +127,8 @@
                             </div>
 
                             <div class="form-group md:col-span-2" x-data="{
-                                codecs: ['ulaw', 'alaw', 'g729', 'g722', 'opus', 'gsm', 'ilbc'],
-                                selected: '{{ old('codec_allow', $trunk->codec_allow) }}'.split(',').map(s => s.trim()).filter(Boolean),
+                                codecs: @js(\App\Support\SwitchCodecs::keys()),
+                                selected: @js(\App\Support\SwitchCodecs::filter(old('codec_allow', $trunk->codec_allow))),
                                 toggle(val) {
                                     const idx = this.selected.indexOf(val);
                                     if (idx > -1) { this.selected.splice(idx, 1); }

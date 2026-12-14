@@ -202,7 +202,7 @@
 
                             <div class="form-group md:col-span-2" x-data="{
                                 codecs: '{{ $availableCodecs }}'.split(',').map(s => s.trim()).filter(Boolean),
-                                selected: '{{ old('codec_allow', $sipAccount->codec_allow) }}'.split(',').map(s => s.trim()).filter(Boolean),
+                                selected: @js(\App\Support\SwitchCodecs::filter(old('codec_allow', $sipAccount->codec_allow))),
                                 toggle(val) {
                                     const idx = this.selected.indexOf(val);
                                     if (idx > -1) { this.selected.splice(idx, 1); }

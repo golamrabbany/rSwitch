@@ -148,7 +148,6 @@ class SipBulkEditController extends Controller
     /** @return list<string> codecs an account may use (same list as the edit form) */
     private function availableCodecs(): array
     {
-        return array_values(array_filter(array_map('trim',
-            explode(',', (string) SystemSetting::get('default_codec_allow', 'ulaw,alaw,g729')))));
+        return explode(',', \App\Support\SwitchCodecs::available());
     }
 }

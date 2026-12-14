@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\SystemSetting;
+use App\Support\SwitchCodecs;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -23,6 +24,19 @@ class SystemSettingController extends Controller
         return view('admin.settings.index', compact('settings'));
     }
 
+    /** Every codec in the comma list is one FreeSWITCH negotiates (App\Support\SwitchCodecs). */
+    private function switchCodecsRule(): \Closure
+    {
+        return function (string $attribute, $value, \Closure $fail) {
+            $given = array_filter(array_map(fn ($c) => strtolower(trim($c)), explode(',', (string) $value)));
+            $bad = array_diff($given, SwitchCodecs::keys());
+            if (!$given || $bad) {
+                $fail('Codecs must be from ' . implode(', ', SwitchCodecs::keys()) . ' (what the switch supports)'
+                    . ($bad ? '; not supported: ' . implode(', ', $bad) : '') . '.');
+            }
+        };
+    }
+
     public function update(Request $request)
     {
         $request->validate([
@@ -37,7 +51,8 @@ class SystemSettingController extends Controller
             'settings.sip_channel_limit_mode' => ['sometimes', 'required', Rule::in(['off', 'log', 'enforce'])],
             'settings.account_channel_limit_mode' => ['sometimes', 'required', Rule::in(['off', 'log', 'enforce'])],
             'settings.trunk_channel_limit_mode' => ['sometimes', 'required', Rule::in(['off', 'log', 'enforce'])],
-            'settings.kyc_api_codecs' => ['sometimes', 'required', 'regex:/^[a-z0-9]+(,[a-z0-9]+)*$/'],
+            'settings.kyc_api_codecs' => ['sometimes', 'required', 'regex:/^[a-z0-9]+(,[a-z0-9]+)*$/', $this->switchCodecsRule()],
+            'settings.default_codec_allow' => ['sometimes', 'required', $this->switchCodecsRule()],
         ], [], [
             'settings.kyc_api_parent_id' => 'reseller',
             'settings.kyc_api_rate_group_id' => 'rate group',
