@@ -145,6 +145,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin', 'domai
     Route::get('sip-accounts-import', [Admin\SipAccountController::class, 'importForm'])->name('sip-accounts.import-form');
     Route::post('sip-accounts-import', [Admin\SipAccountController::class, 'import'])->name('sip-accounts.import');
     Route::get('sip-accounts-import-template', [Admin\SipAccountController::class, 'importTemplate'])->name('sip-accounts.import-template');
+    Route::post('sip-accounts-bulk-edit', [Admin\SipBulkEditController::class, 'store'])->name('sip-accounts.bulk-edit');
     Route::get('sip-accounts-search-clients', [Admin\SipAccountController::class, 'searchClients'])->name('sip-accounts.search-clients');
     Route::post('sip-accounts-registration-status', [Admin\SipAccountController::class, 'registrationStatus'])->name('sip-accounts.registration-status');
 

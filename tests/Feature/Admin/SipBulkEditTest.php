@@ -1,0 +1,189 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Models\AuditLog;
+use App\Models\SipAccount;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * SIP Accounts → "Bulk Edit": channels, P2P, recording, random CLI, forwarding
+ * on selected accounts or all matching the filter; untouched fields stay as-is.
+ */
+class SipBulkEditTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $super;
+    private User $reseller;
+    private User $client;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['super_admin', 'admin', 'recharge_admin', 'reseller', 'client'] as $r) {
+            Role::create(['name' => $r]);
+        }
+        $this->super = User::factory()->create(['role' => 'super_admin']);
+        $this->super->assignRole('super_admin');
+        $this->reseller = User::factory()->reseller()->create();
+        $this->reseller->assignRole('reseller');
+        $this->client = User::factory()->create(['role' => 'client', 'parent_id' => $this->reseller->id]);
+        $this->client->assignRole('client');
+    }
+
+    private function sip(?User $owner = null, array $attrs = []): SipAccount
+    {
+        return SipAccount::factory()->create($attrs + [
+            'user_id' => ($owner ?? $this->client)->id,
+            'max_channels' => 2, 'allow_p2p' => false, 'allow_recording' => false, 'random_caller_id' => false,
+            'call_forward_enabled' => false, 'status' => 'active',
+        ]);
+    }
+
+    private function bulk(array $body, ?User $as = null)
+    {
+        return $this->actingAs($as ?? $this->super)->post(route('admin.sip-accounts.bulk-edit'), $body);
+    }
+
+    public function test_changes_only_the_picked_fields_on_selected_accounts(): void
+    {
+        $a = $this->sip(null, ['caller_id_number' => '111', 'allow_recording' => true]);
+        $b = $this->sip();
+        $other = $this->sip();
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id, $b->id], 'max_channels' => 10, 'allow_p2p' => '1', 'allow_recording' => ''])
+            ->assertSessionHas('success', 'Updated 2 SIP account(s).');
+
+        foreach ([$a, $b] as $s) {
+            $s->refresh();
+            $this->assertSame(10, $s->max_channels);
+            $this->assertTrue($s->allow_p2p);
+        }
+        $this->assertTrue($a->fresh()->allow_recording, '"No change" keeps the value');
+        $this->assertFalse($b->fresh()->allow_recording);
+        $this->assertSame('111', $a->fresh()->caller_id_number);
+        $this->assertSame(2, $other->fresh()->max_channels);
+        $this->assertFalse($other->fresh()->allow_p2p);
+    }
+
+    public function test_nothing_picked_changes_nothing(): void
+    {
+        $a = $this->sip();
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'max_channels' => '', 'allow_p2p' => ''])
+            ->assertSessionHas('error');
+        $this->assertSame(0, AuditLog::where('action', 'sip_account.bulk_updated')->count());
+    }
+
+    public function test_all_matching_the_filter(): void
+    {
+        $otherReseller = User::factory()->reseller()->create();
+        $otherClient = User::factory()->create(['role' => 'client', 'parent_id' => $otherReseller->id]);
+        $mine = [$this->sip(), $this->sip(), $this->sip(null, ['status' => 'suspended'])];
+        $theirs = $this->sip($otherClient);
+
+        $this->bulk(['mode' => 'filter', 'filters' => ['reseller_id' => $this->reseller->id, 'status' => 'active'], 'allow_recording' => '1'])
+            ->assertSessionHas('success', 'Updated 2 SIP account(s).');
+
+        $this->assertTrue($mine[0]->fresh()->allow_recording);
+        $this->assertTrue($mine[1]->fresh()->allow_recording);
+        $this->assertFalse($mine[2]->fresh()->allow_recording, 'status filter respected');
+        $this->assertFalse($theirs->fresh()->allow_recording);
+    }
+
+    public function test_forwarding_route_mode_and_disable_clears_destination(): void
+    {
+        $a = $this->sip();
+        $b = $this->sip(null, ['call_forward_enabled' => true, 'call_forward_destination' => '01711000000']);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'forward' => 'enable',
+            'call_forward_type' => 'cfnr', 'call_forward_dest_type' => 'route', 'call_forward_timeout' => 25])
+            ->assertSessionHas('success');
+        $a->refresh();
+        $this->assertTrue($a->call_forward_enabled);
+        $this->assertSame('route', $a->call_forward_dest_type);
+        $this->assertSame('cfnr', $a->call_forward_type);
+        $this->assertNull($a->call_forward_destination);
+        $this->assertSame(25, (int) $a->call_forward_timeout);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$b->id], 'forward' => 'disable'])->assertSessionHas('success');
+        $this->assertFalse($b->fresh()->call_forward_enabled);
+        $this->assertNull($b->fresh()->call_forward_destination);
+    }
+
+    public function test_forwarding_to_one_number_needs_the_number(): void
+    {
+        $a = $this->sip();
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'forward' => 'enable',
+            'call_forward_type' => 'cfu', 'call_forward_dest_type' => 'number'])
+            ->assertSessionHasErrors('call_forward_destination');
+        $this->assertFalse($a->fresh()->call_forward_enabled);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'forward' => 'enable',
+            'call_forward_type' => 'cfu', 'call_forward_dest_type' => 'number', 'call_forward_destination' => '8801711000000'])
+            ->assertSessionHas('success');
+        $this->assertSame('8801711000000', $a->fresh()->call_forward_destination);
+    }
+
+    public function test_random_caller_id_is_super_admin_only(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $admin->assignRole('admin');
+        DB::table('admin_resellers')->insert(['admin_id' => $admin->id, 'reseller_id' => $this->reseller->id, 'created_at' => now(), 'updated_at' => now()]);
+        $a = $this->sip();
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'random_caller_id' => '1'], $admin)
+            ->assertSessionHasErrors('random_caller_id');
+        $this->assertFalse($a->fresh()->random_caller_id);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id], 'random_caller_id' => '1'])->assertSessionHas('success');
+        $this->assertTrue($a->fresh()->random_caller_id);
+    }
+
+    public function test_regular_admin_only_touches_accounts_in_scope(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $admin->assignRole('admin');
+        DB::table('admin_resellers')->insert(['admin_id' => $admin->id, 'reseller_id' => $this->reseller->id, 'created_at' => now(), 'updated_at' => now()]);
+        $outsideReseller = User::factory()->reseller()->create();
+        $outsideClient = User::factory()->create(['role' => 'client', 'parent_id' => $outsideReseller->id]);
+        $mine = $this->sip();
+        $foreign = $this->sip($outsideClient);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$mine->id, $foreign->id], 'max_channels' => 7], $admin)
+            ->assertSessionHas('success', 'Updated 1 SIP account(s).');
+        $this->assertSame(7, $mine->fresh()->max_channels);
+        $this->assertSame(2, $foreign->fresh()->max_channels);
+
+        // All-matching with no filter: still only in scope.
+        $this->bulk(['mode' => 'filter', 'max_channels' => 9], $admin)->assertSessionHas('success', 'Updated 1 SIP account(s).');
+        $this->assertSame(2, $foreign->fresh()->max_channels);
+    }
+
+    public function test_audit_keeps_previous_values(): void
+    {
+        $a = $this->sip(null, ['max_channels' => 3]);
+        $b = $this->sip(null, ['max_channels' => 4]);
+
+        $this->bulk(['mode' => 'selected', 'ids' => [$a->id, $b->id], 'max_channels' => 10]);
+
+        $log = AuditLog::where('action', 'sip_account.bulk_updated')->firstOrFail();
+        $data = json_encode([$log->old_values, $log->new_values]);
+        $this->assertStringContainsString('"3":[' . $a->id . ']', $data);
+        $this->assertStringContainsString('"4":[' . $b->id . ']', $data);
+    }
+
+    public function test_list_renders_checkboxes_and_modal(): void
+    {
+        $a = $this->sip();
+        $html = $this->actingAs($this->super)->get(route('admin.sip-accounts.index'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('value="' . $a->id . '" x-model.number="ids"', $html);
+        $this->assertStringContainsString(route('admin.sip-accounts.bulk-edit'), $html);
+        $this->assertStringContainsString('name="random_caller_id"', $html);
+    }
+}

@@ -8,6 +8,7 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\SipProvisioningService;
+use App\Support\SipAccountListFilters;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -25,39 +26,8 @@ class SipAccountController extends Controller
         $authUser = auth()->user();
         $query = SipAccount::with('user:id,name,role,email,parent_id');
 
-        // Apply scoping for non-super admins
-        if (!$authUser->isSuperAdmin()) {
-            $query->whereIn('user_id', $authUser->descendantIds());
-        }
-
-        // Filter by reseller (show SIP accounts of reseller and their clients)
-        if ($request->filled('reseller_id')) {
-            $resellerId = $request->reseller_id;
-            // Validate reseller is within scope for non-super admins
-            if (!$authUser->isSuperAdmin() && !in_array($resellerId, $authUser->managedResellerIds())) {
-                abort(403);
-            }
-            $clientIds = User::where('parent_id', $resellerId)->pluck('id')->toArray();
-            $query->whereIn('user_id', array_merge([(int) $resellerId], $clientIds));
-        }
-
-        // Filter by specific client
-        if ($request->filled('client_id')) {
-            $query->where('user_id', $request->client_id);
-        }
-
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
-        }
-
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('username', 'like', "{$search}%")
-                  ->orWhere('caller_id_number', 'like', "{$search}%")
-                  ->orWhereIn('user_id', User::where('name', 'like', "%{$search}%")->pluck('id'));
-            });
-        }
+        // Scope (non-super admins) + list filters, shared with Bulk Edit.
+        SipAccountListFilters::apply($query, $request->only(SipAccountListFilters::KEYS), $authUser);
 
         $sipAccounts = $query->orderByDesc('id')->paginate(20);
 

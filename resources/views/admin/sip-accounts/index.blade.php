@@ -8,6 +8,10 @@
             <p class="page-subtitle">Manage SIP endpoints and credentials</p>
         </div>
         <div class="page-actions">
+            <button type="button" onclick="window.dispatchEvent(new CustomEvent('open-sip-bulk'))" class="btn-action-secondary">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+                Bulk Edit
+            </button>
             <a href="{{ route('admin.sip-accounts.export', request()->query()) }}" class="btn-action-secondary">
                 <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
@@ -238,7 +242,7 @@
     </div>
 
     {{-- Data Table --}}
-    <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+    <div class="bg-white rounded-xl border border-gray-200 overflow-hidden" x-data="sipSelect()" @open-sip-bulk.window="openBulk()">
         @if($sipAccounts->total() > 0)
             <div class="px-4 py-2 bg-gray-50 border-b border-gray-200">
                 <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
@@ -246,10 +250,24 @@
                     SIP Accounts Total : {{ number_format($sipAccounts->total()) }} &middot; Showing {{ $sipAccounts->firstItem() }} to {{ $sipAccounts->lastItem() }}
                 </span>
             </div>
+            <div x-show="ids.length > 0 || allMatching" x-cloak class="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex flex-wrap items-center gap-3 text-sm">
+                <span class="font-medium text-indigo-800"
+                      x-text="allMatching ? 'All {{ number_format($sipAccounts->total()) }} SIP accounts matching this filter are selected' : ids.length + ' selected on this page'"></span>
+                @if($sipAccounts->total() > $sipAccounts->count())
+                    <button type="button" x-show="!allMatching && pageAll" @click="allMatching = true" class="text-indigo-600 hover:text-indigo-800 underline">
+                        Select all {{ number_format($sipAccounts->total()) }} matching this filter
+                    </button>
+                @endif
+                <button type="button" @click="clear()" class="text-gray-500 hover:text-gray-700">Clear</button>
+                <button type="button" @click="openBulk()" class="ml-auto inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">
+                    Bulk Edit
+                </button>
+            </div>
         @endif
         <table class="w-full text-sm">
             <thead>
                 <tr class="border-b border-gray-200">
+                    <th class="pl-3 py-2 w-6"><input type="checkbox" class="rounded border-gray-300 text-indigo-600" title="Select all on this page" :checked="pageAll" @change="togglePage($event.target.checked)"></th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider" width="40">SL</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">SIP Account</th>
                     <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Owner</th>
@@ -264,6 +282,7 @@
             <tbody>
                 @forelse ($sipAccounts as $sip)
                     <tr class="{{ $loop->even ? 'bg-gray-50/50' : 'bg-white' }} hover:bg-indigo-50/50 transition-all border-b border-gray-100 group">
+                        <td class="pl-3 py-2 w-6"><input type="checkbox" class="rounded border-gray-300 text-indigo-600" value="{{ $sip->id }}" x-model.number="ids" @change="allMatching = false"></td>
                         <td class="px-3 py-2 text-gray-400 tabular-nums text-center">{{ $sipAccounts->firstItem() + $loop->index }}</td>
                         <td class="px-3 py-2">
                             <div>
@@ -333,7 +352,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="8" class="text-center py-12">
+                        <td colspan="10" class="text-center py-12">
                             <div class="empty-state">
                                 <svg class="empty-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
@@ -353,6 +372,8 @@
             {{ $sipAccounts->withQueryString()->links() }}
         </div>
     @endif
+
+@include('admin.sip-accounts.partials.bulk-edit-modal')
 
 @push('scripts')
 <script>

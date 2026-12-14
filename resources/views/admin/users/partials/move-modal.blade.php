@@ -122,7 +122,8 @@
                     <div class="flex items-center justify-end gap-3 px-6 py-4 bg-gray-50 border-t border-gray-100 rounded-b-xl flex-shrink-0">
                         <button type="button" @click="show = false" class="btn-secondary">Cancel</button>
                         <button type="submit" :disabled="!canSubmit"
-                                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed">
+                                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-white bg-indigo-600 hover:bg-indigo-700"
+                                :class="canSubmit ? '' : 'opacity-50 cursor-not-allowed'">
                             <span x-text="submitting ? 'Moving...' : (check ? 'Move ' + check.count + ' client(s)' : 'Move')"></span>
                         </button>
                     </div>
