@@ -59,7 +59,7 @@ class AggregateCdr extends Command
             'total_cost' => $row->total_cost,
             'total_reseller_cost' => $row->total_reseller_cost,
             'total_trunk_cost' => $row->total_trunk_cost,
-        ] + $this->ratios($row), $rows), ['user_id', 'date']);
+        ] + $this->ratios($row), $rows), ['user_id', 'reseller_id', 'date']);
 
         $this->line("  Daily: {$count} user-day rows upserted.");
     }
@@ -97,7 +97,7 @@ class AggregateCdr extends Command
             'total_cost' => $row->total_cost,
             'total_reseller_cost' => $row->total_reseller_cost,
             'total_trunk_cost' => $row->total_trunk_cost,
-        ] + $this->ratios($row), $rows), ['user_id', 'hour_start']);
+        ] + $this->ratios($row), $rows), ['user_id', 'reseller_id', 'hour_start']);
 
         $this->line("  Hourly: {$count} user-hour rows upserted.");
     }

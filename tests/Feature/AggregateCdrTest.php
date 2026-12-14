@@ -90,4 +90,42 @@ class AggregateCdrTest extends TestCase
         $this->assertStringContainsString(Carbon::yesterday()->toDateString(), $event->command);
         $this->assertSame('30 0 * * *', $event->expression);
     }
+
+    public function test_a_client_moved_to_another_reseller_mid_day_keeps_every_call(): void
+    {
+        // 14 Dec: 15,002 clients moved to a new reseller at 15:37. One row per
+        // client-day let the second reseller's figures overwrite the first's:
+        // 75,119 of 130,596 calls vanished from the daily report.
+        $day = Carbon::yesterday();
+        [$client] = $this->clients(1);
+        $old = $client->parent_id;
+        $this->cdr($client, $day->copy()->setTime(15, 10), 30, 0.15);
+        $this->cdr($client, $day->copy()->setTime(15, 20), 30, 0.15);
+        $new = User::factory()->create(['role' => 'reseller'])->id;
+        $client->update(['parent_id' => $new]);
+        $this->cdr($client, $day->copy()->setTime(15, 50), 60, 0.30);
+
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+
+        foreach (['cdr_summary_daily', 'cdr_summary_hourly'] as $table) {
+            $this->assertSame(3, (int) DB::table($table)->sum('total_calls'), $table);
+            $this->assertSame(2, (int) DB::table($table)->where('reseller_id', $old)->sum('total_calls'), $table);
+            $this->assertSame(1, (int) DB::table($table)->where('reseller_id', $new)->sum('total_calls'), $table);
+            $this->assertEquals(120, DB::table($table)->sum('total_duration'), $table);
+        }
+    }
+
+    public function test_calls_without_a_reseller_are_not_duplicated_by_a_rerun(): void
+    {
+        $day = Carbon::yesterday();
+        $client = User::factory()->create(['role' => 'client', 'parent_id' => null]);
+        $this->cdr($client, $day->copy()->setTime(9, 5), 30, 0.15);
+
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+        $this->artisan('cdr:aggregate', ['--date' => $day->toDateString()])->assertSuccessful();
+
+        $this->assertSame(1, DB::table('cdr_summary_daily')->count());
+        $this->assertSame(1, DB::table('cdr_summary_hourly')->count());
+    }
 }
